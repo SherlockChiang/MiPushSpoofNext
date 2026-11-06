@@ -17,6 +17,7 @@
 - 默认扫描系统与第三方包，检查 PackageManager 标记、split APK 的 manifest/resources、dex/native
   library 字符串，并运行可用的 `dexlist`。扫描结果在状态目录内创建新 inode 后原子替换；单个
   APK 失败只记录为 partial scan，不阻断其他候选。
+- 设备端扫描还要用 KernelSU/BusyBox 的 `awk` 实测；路径正则必须兼容 BusyBox 的 ERE 解析器。
 
 ## 实机冒烟
 

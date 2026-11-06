@@ -250,7 +250,7 @@ while IFS= read -r line; do
       package_failed=1
       continue
     fi
-    awk '$NF ~ /^(AndroidManifest\.xml|resources\.arsc|classes([0-9]+)?\.dex|lib\/[^/]+\/[^/]+\.so)$/ { print $NF }' \
+    awk '$NF ~ /^(AndroidManifest\.xml|resources\.arsc|classes([0-9]+)?\.dex|lib\/[^\/]+\/[^\/]+\.so)$/ { print $NF }' \
       "$TMP/archive-list" > "$TMP/scan-entries" || {
       echo "dex_list_failed=$package:$apk" >> "$TMP/errors"
       package_failed=1

@@ -1,4 +1,5 @@
 # One package per line. A package rule also covers its colon subprocesses.
+# Action scan --append keeps existing automatic candidates and adds new ones.
 # Example:
 # com.example.app
 #

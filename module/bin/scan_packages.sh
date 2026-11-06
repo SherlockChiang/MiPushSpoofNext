@@ -2,8 +2,19 @@
 
 SCRIPT_DIR=${0%/*}
 if [ "${MPSN_ASH_STANDALONE:-0}" != "1" ]; then
-  exec "$SCRIPT_DIR/mipushctl" scan
+  exec "$SCRIPT_DIR/mipushctl" scan "$@"
 fi
+
+APPEND=0
+FULL=0
+for argument in "$@"; do
+  case "$argument" in
+    '') ;;
+    --append) APPEND=1 ;;
+    --full) FULL=1 ;;
+    *) echo "scan_packages.sh accepts only --append/--full" >&2; exit 2 ;;
+  esac
+done
 
 STATE=/data/adb/mipush-spoof-next
 OUTPUT="$STATE/packages.auto.txt"
@@ -98,9 +109,9 @@ if ! command -v cmd >/dev/null 2>&1 || ! command -v pm >/dev/null 2>&1 || \
   fail_scan "required cmd, pm, or BusyBox unzip command is unavailable"
 fi
 
-scan_system_apps=false
-scan_deep=false
-scan_max_apk_bytes=157286400
+scan_system_apps=true
+scan_deep=true
+scan_max_apk_bytes=0
 if [ -f "$STATE/options.conf" ]; then
   scan_system_apps=$(awk -F= '$1 == "scan_system_apps" { print $2; exit }' \
     "$STATE/options.conf" 2>/dev/null)
@@ -113,6 +124,11 @@ if [ -f "$STATE/options.conf" ]; then
     *) scan_max_apk_bytes=$configured_max ;;
   esac
 fi
+if [ "$FULL" -eq 1 ]; then
+  scan_system_apps=true
+  scan_deep=true
+  scan_max_apk_bytes=0
+fi
 scan_rc=0
 if [ "$scan_system_apps" = "true" ]; then
   cmd package list packages -f > "$TMP/packages" 2> "$TMP/package-list.err" || scan_rc=$?
@@ -123,7 +139,6 @@ if [ "$scan_rc" -ne 0 ]; then
   fail_scan "package enumeration failed"
 fi
 
-scan_failed=0
 scan_incomplete=0
 while IFS= read -r line; do
   case "$line" in
@@ -140,52 +155,44 @@ while IFS= read -r line; do
       ;;
   esac
 
-  # The package manager already exposes the MiPush receiver/service names from
-  # the parsed binary manifest. This is substantially cheaper than starting
-  # ART for every installed app and catches split-APK integrations. Deep mode
-  # remains available for apps that hide all
-  # component markers and only retain SDK classes in dex.
+  # Check package metadata first, then inspect every split APK. Hardened apps
+  # may hide components or use obfuscated class names, so metadata is only a
+  # positive fast path; a miss must continue into the archive scan.
   if command -v dumpsys >/dev/null 2>&1; then
     if ! dumpsys package "$package" > "$TMP/package-dump" 2>/dev/null; then
       echo "package_dump_failed=$package" >> "$TMP/errors"
-      scan_failed=1
-      continue
-    fi
-    grep -q -E \
-      'com\.xiaomi\.mipush\.(MESSAGE_ARRIVED|RECEIVE_MESSAGE|ERROR)|com\.xiaomi\.mipush\.sdk\.|com\.xiaomi\.push\.(PING_TIMER|service\.)' \
-      "$TMP/package-dump"
-    component_status=$?
-    if [ "$component_status" -eq 0 ]; then
-      echo "$package" >> "$TMP/found"
-      continue
-    fi
-    if [ "$component_status" -gt 1 ]; then
-      echo "package_marker_scan_failed=$package" >> "$TMP/errors"
-      scan_failed=1
-      continue
-    fi
-    if [ "$scan_deep" != "true" ]; then
-      echo "package_fast_scan_no_marker=$package" >> "$TMP/skipped"
       scan_incomplete=1
-      continue
+    else
+      grep -q -i -E \
+        'com\.xiaomi\.(mipush|push)(\.|/)|MiPush(Client)?|PushMessageHandler|XMPush(Service)?|MESSAGE_ARRIVED|RECEIVE_MESSAGE' \
+        "$TMP/package-dump"
+      component_status=$?
+      if [ "$component_status" -eq 0 ]; then
+        echo "$package component_marker" >> "$TMP/found"
+        continue
+      fi
+      if [ "$component_status" -gt 1 ]; then
+        echo "package_marker_scan_failed=$package" >> "$TMP/errors"
+        scan_incomplete=1
+      fi
     fi
   fi
 
   if ! pm path "$package" > "$TMP/apks" 2>/dev/null || [ ! -s "$TMP/apks" ]; then
     echo "package_path_failed=$package" >> "$TMP/errors"
-    scan_failed=1
+    scan_incomplete=1
     continue
   fi
 
   found=0
+  found_reason=
   package_failed=0
   while IFS= read -r apk_line; do
     case "$apk_line" in package:*) apk=${apk_line#package:} ;; *) continue ;; esac
     [ -f "$apk" ] || { echo "apk_missing=$package:$apk" >> "$TMP/errors"; package_failed=1; continue; }
 
-    # Bound both the ART fast path and the optional dex decompression path.
-    # dexlist reads the complete APK before emitting class names, so checking
-    # the size only after invoking it can still cause a large allocation.
+    # Bound the optional scan when explicitly configured. The default is
+    # unlimited because large split APKs are common in hardened applications.
     apk_size=$(stat -c '%s' "$apk" 2>/dev/null) || {
       echo "apk_stat_failed=$package:$apk" >> "$TMP/errors"
       package_failed=1
@@ -204,39 +211,31 @@ while IFS= read -r line; do
       continue
     fi
 
-    # In deep mode ART's dexlist reads class names from an APK before the
-    # compressed-dex fallback. It is optional because some older ROMs omit it.
+    # ART dexlist is useful when available, but raw archive scanning remains
+    # authoritative because hardened/obfuscated packages may not expose names.
     fast_status=1
     fast_reason=dexlist_unavailable
-    if command -v dexlist >/dev/null 2>&1; then
+    if [ "$scan_deep" = "true" ] && command -v dexlist >/dev/null 2>&1; then
       if dexlist "$apk" > "$TMP/dexlist" 2> "$TMP/dexlist.err"; then
-        grep -q -E \
-          'com\.xiaomi\.mipush\.sdk\.(MiPushClient|PushMessageHandler)|com\.xiaomi\.push\.service\.XMPushService' \
+        grep -q -i -E \
+          'com([./])xiaomi([./])(mipush|push)|MiPush(Client)?|PushMessageHandler|XMPush(Service)?|mipush|xmpush' \
           "$TMP/dexlist"
         fast_status=$?
         if [ "$fast_status" -eq 0 ]; then
           found=1
+          found_reason=dexlist_marker
           break
         fi
         if [ "$fast_status" -gt 1 ]; then
           echo "dexlist_marker_scan_failed=$package:$apk" >> "$TMP/errors"
-          package_failed=1
+          scan_incomplete=1
           continue
         fi
         fast_reason=dexlist_no_public_marker
       else
         echo "dexlist_failed=$package:$apk" >> "$TMP/errors"
-        if [ "$scan_deep" != "true" ]; then
-          package_failed=1
-          continue
-        fi
         fast_reason=dexlist_failed_deep_fallback
       fi
-    fi
-    if [ "$scan_deep" != "true" ]; then
-      echo "apk_deep_scan_disabled=$package:$apk:$fast_reason" >> "$TMP/skipped"
-      scan_incomplete=1
-      continue
     fi
 
     if ! unzip -l "$apk" > "$TMP/archive-list" 2>/dev/null; then
@@ -244,47 +243,59 @@ while IFS= read -r line; do
       package_failed=1
       continue
     fi
-    awk '$NF ~ /^classes([0-9]+)?\.dex$/ { print $NF }' "$TMP/archive-list" > "$TMP/dex" || {
+    awk '$NF ~ /^(AndroidManifest\.xml|resources\.arsc|classes([0-9]+)?\.dex|lib\/[^/]+\/[^/]+\.so)$/ { print $NF }' \
+      "$TMP/archive-list" > "$TMP/scan-entries" || {
       echo "dex_list_failed=$package:$apk" >> "$TMP/errors"
       package_failed=1
       continue
     }
-    while IFS= read -r dex; do
-      [ -n "$dex" ] || continue
+    while IFS= read -r entry; do
+      [ -n "$entry" ] || continue
       # Writing every dex to a temporary file is acceptable only in the
-      # explicitly enabled deep path: it lets us
-      # distinguish a corrupt/truncated ZIP from a valid dex with no marker.
-      if ! unzip -p "$apk" "$dex" > "$TMP/dex-bytes" 2>/dev/null; then
-        echo "dex_extract_failed=$package:$apk:$dex" >> "$TMP/errors"
+      # deep path lets us distinguish a corrupt/truncated ZIP from a valid
+      # binary with no marker. Search dex, native libraries, and resources.
+      if ! unzip -p "$apk" "$entry" > "$TMP/entry-bytes" 2>/dev/null; then
+        echo "entry_extract_failed=$package:$apk:$entry" >> "$TMP/errors"
         package_failed=1
         break
       fi
-      grep -q -E \
-        'com/xiaomi/mipush/sdk/(MiPushClient|PushMessageHandler)|com/xiaomi/push/service/XMPushService' \
-        "$TMP/dex-bytes"
+      grep -q -i -E \
+        'com([./])xiaomi([./])(mipush|push)|MiPush(Client)?|PushMessageHandler|XMPush(Service)?|mipush|xmpush|MESSAGE_ARRIVED|RECEIVE_MESSAGE' \
+        "$TMP/entry-bytes"
       grep_status=$?
       if [ "$grep_status" -eq 0 ]; then
         found=1
+        found_reason=dex_marker
         break
       fi
       if [ "$grep_status" -gt 1 ]; then
-        echo "dex_marker_scan_failed=$package:$apk:$dex" >> "$TMP/errors"
+        echo "entry_marker_scan_failed=$package:$apk:$entry" >> "$TMP/errors"
         package_failed=1
         break
       fi
-    done < "$TMP/dex"
+    done < "$TMP/scan-entries"
     [ "$found" -eq 0 ] || break
   done < "$TMP/apks"
 
   if [ "$package_failed" -ne 0 ]; then
-    scan_failed=1
+    scan_incomplete=1
   elif [ "$found" -ne 0 ]; then
-    echo "$package" >> "$TMP/found"
+    echo "$package $found_reason" >> "$TMP/found"
   fi
 done < "$TMP/packages"
 
-[ "$scan_failed" -eq 0 ] || fail_scan "one or more APKs could not be scanned"
-sort -u "$TMP/found" > "$TMP/result" || fail_scan "cannot sort scan result"
+awk '{ print $1 }' "$TMP/found" > "$TMP/found-packages" || fail_scan "cannot read scan result"
+sort -u "$TMP/found-packages" > "$TMP/result" || fail_scan "cannot sort scan result"
+found_count=$(wc -l < "$TMP/result" | tr -d ' ')
+previous_count=0
+if [ "$APPEND" -eq 1 ] && [ -f "$OUTPUT" ]; then
+  previous_count=$(grep -E -c '^[A-Za-z0-9._-]+$' "$OUTPUT" 2>/dev/null || true)
+  {
+    grep -E '^[A-Za-z0-9._-]+$' "$OUTPUT" 2>/dev/null || true
+    cat "$TMP/result"
+  } | awk 'NF && !seen[$0]++' > "$TMP/merged" || fail_scan "cannot merge scan result"
+  mv -f "$TMP/merged" "$TMP/result" || fail_scan "cannot finalize merged scan result"
+fi
 # Create the replacement inode inside the protected state directory. A
 # cross-directory rename from /data/local/tmp can retain the wrong SELinux
 # context on some Android/provider combinations.
@@ -296,9 +307,70 @@ chown 0:0 "$PUBLISH_TMP" || fail_scan "cannot set scan result ownership"
 mv -f "$PUBLISH_TMP" "$OUTPUT" || fail_scan "cannot publish scan result"
 PUBLISH_TMP=
 
+# Name a commercial dex packer from the native library names in the APK listings.
+# Security/risk-control SDKs (for example NetEase libnesec) are not packers and
+# are deliberately not matched.
+# This is informational only: hardened apps can work, but their anti-tamper
+# startup is the first suspect when an injected app is killed on launch.
+hardening_of() {
+  pm path "$1" < /dev/null > "$TMP/hardening-apks" 2>/dev/null || { echo unknown; return; }
+  marker=
+  listed=0
+  while IFS= read -r apk_line; do
+    case "$apk_line" in package:*) apk=${apk_line#package:} ;; *) continue ;; esac
+    unzip -l "$apk" > "$TMP/hardening-list" 2>/dev/null || continue
+    listed=1
+    marker=$(grep -o -E \
+      'lib(jiagu|shella|shellx|SecShell|secexe|DexHelper|execmain|baiduprotect)[^/[:space:]]*\.so' \
+      "$TMP/hardening-list" | head -n 1)
+    [ -z "$marker" ] || break
+  done < "$TMP/hardening-apks"
+  [ "$listed" -ne 0 ] || { echo unknown; return; }
+  case "$marker" in
+    '') echo none ;;
+    libjiagu*) echo jiagu ;;
+    libshella*|libshellx*) echo legu ;;
+    libSecShell*|libsecexe*|libDexHelper*) echo bangcle ;;
+    libexecmain*) echo ijiami ;;
+    libbaiduprotect*) echo baidu ;;
+    *) echo unknown ;;
+  esac
+}
+
+# The candidate list is only discovery. Report what the manual rules and
+# package_modes.conf make of each candidate, using the CLI's own parsers.
+ctl() {
+  "$MPSN_BUSYBOX" sh "$SCRIPT_DIR/mipushctl" "$@" < /dev/null 2>/dev/null
+}
+
+: > "$TMP/decisions" || fail_scan "cannot initialize decision log"
+while IFS= read -r package; do
+  [ -n "$package" ] || continue
+  reason=$(awk -v package="$package" '$1 == package { print $2; exit }' "$TMP/found")
+  case "$(ctl app-status "$package")" in
+    disabled) rule=manual_deny; action=skip ;;
+    enabled) rule=manual_allow; action=inject ;;
+    custom) rule=custom; action=per_process ;;
+    auto-enabled) rule=auto_allow; action=inject ;;
+    *) rule=unknown; action=unknown ;;
+  esac
+  mode=$(ctl mode "$package")
+  mode=$(echo "${mode##*: }" | tr -d '[:space:]')
+  case "$mode" in
+    excluded) action=skip ;;
+    inherit|full|properties|build|observe) ;;
+    *) [ "$mode" = invalid ] || mode="invalid:${mode:-unreadable}"; action=skip ;;
+  esac
+  echo "candidate=$package reason=${reason:-unknown} rule=$rule mode=$mode action=$action" \
+    "hardening=$(hardening_of "$package")" >> "$TMP/decisions"
+done < "$OUTPUT"
+
 count=$(wc -l < "$OUTPUT" | tr -d ' ')
 {
   echo "scan_time=$(date '+%Y-%m-%dT%H:%M:%S%z')"
+  echo "append_mode=$APPEND"
+  echo "new_detected=$found_count"
+  echo "retained=$previous_count"
   if [ "$scan_incomplete" -eq 0 ]; then
     echo "status=ok"
   else
@@ -313,22 +385,48 @@ count=$(wc -l < "$OUTPUT" | tr -d ' ')
     echo "skipped_component=$skipped_component"
     echo "skipped_large=$skipped_large"
     sed 's/^/skipped=/' "$TMP/skipped"
+    error_count=$(wc -l < "$TMP/errors" | tr -d ' ')
+    echo "errors=$error_count"
+    sed 's/^/error=/' "$TMP/errors"
   fi
   echo "detected=$count"
   sed 's/^/package=/' "$OUTPUT"
+  cat "$TMP/decisions"
 } > "$LOG.tmp.$$"
 if ! chmod 0600 "$LOG.tmp.$$" || ! mv -f "$LOG.tmp.$$" "$LOG"; then
   rm -f "$LOG.tmp.$$"
   echo "Warning: rules were updated, but the scan log could not be published." >&2
 fi
 
-echo "Detected $count app(s) containing MiPush SDK markers:"
+if [ "$APPEND" -eq 1 ]; then
+  echo "Appended $found_count newly detected app(s); retained $previous_count existing candidate(s)."
+else
+  echo "Detected $count app(s) containing MiPush SDK markers:"
+fi
 if [ "$count" -gt 0 ]; then
-  sed 's/^/  - /' "$OUTPUT"
+  awk '{
+    delete field
+    for (i = 2; i <= NF; i++) { split($i, pair, "="); field[pair[1]] = substr($i, length(pair[1]) + 2) }
+    line = "  - " substr($1, 11) " (" field["action"] "; rule " field["rule"] ", mode " field["mode"] ")"
+    if (field["hardening"] != "none" && field["hardening"] != "unknown") {
+      line = line " [hardening: " field["hardening"] "]"
+    }
+    print line
+  }' "$TMP/decisions"
 else
   echo "  (none)"
 fi
+awk '{
+  delete field
+  for (i = 2; i <= NF; i++) { split($i, pair, "="); field[pair[1]] = substr($i, length(pair[1]) + 2) }
+  if (field["action"] != "skip" && field["hardening"] != "none" && field["hardening"] != "unknown") {
+    package = substr($1, 11)
+    print "Note: " package " uses " field["hardening"] " hardening. If it is killed on launch, first try"
+    print "  mipushctl mode " package " build --apply      (Build fields only, no JNI hooks)"
+    print "and if it still dies: mipushctl app " package " disable --apply"
+  }
+}' "$TMP/decisions"
 echo "Restart listed apps after editing rules. A reboot is not required for rule changes."
 if [ "$scan_incomplete" -ne 0 ]; then
-  echo "Some APKs were skipped by the fast/size policy; inspect $LOG or add them manually." >&2
+  echo "Some APKs or package metadata could not be fully scanned; inspect $LOG or add them manually." >&2
 fi

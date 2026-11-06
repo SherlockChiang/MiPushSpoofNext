@@ -6,13 +6,29 @@ param(
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
 
+if (-not $NdkPath) { $NdkPath = $env:ANDROID_NDK_ROOT }
 if (-not $NdkPath) {
-    $sdkNdk = Join-Path $env:LOCALAPPDATA "Android\Sdk\ndk"
-    if (Test-Path -LiteralPath $sdkNdk) {
-        $NdkPath = Get-ChildItem -LiteralPath $sdkNdk -Directory |
-            Sort-Object Name -Descending |
-            Select-Object -First 1 -ExpandProperty FullName
+    $sdkRoots = @(
+        $env:ANDROID_SDK_ROOT,
+        $env:ANDROID_HOME,
+        (Join-Path $env:LOCALAPPDATA "Android\Sdk"),
+        (Join-Path $env:USERPROFILE "AppData\Local\Android\Sdk"),
+        (Join-Path $env:USERPROFILE "Android\Sdk")
+    ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -Unique
+    foreach ($sdkRoot in $sdkRoots) {
+        $sdkNdk = Join-Path $sdkRoot "ndk"
+        if (Test-Path -LiteralPath $sdkNdk) {
+            $candidate = Get-ChildItem -LiteralPath $sdkNdk -Directory |
+                Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName "ndk-build.cmd") } |
+                Sort-Object Name -Descending |
+                Select-Object -First 1 -ExpandProperty FullName
+            if ($candidate) { $NdkPath = $candidate; break }
+        }
     }
+}
+if (-not $NdkPath) {
+    $candidate = Join-Path $env:USERPROFILE "ndk\27.2.12479018"
+    if (Test-Path -LiteralPath $candidate) { $NdkPath = $candidate }
 }
 
 if (-not $NdkPath -or -not (Test-Path -LiteralPath (Join-Path $NdkPath "ndk-build.cmd"))) {

@@ -108,6 +108,9 @@ Release 附件尚未就绪时误报更新。该格式与 Magisk 官方模块更�
 - `profiles/`：可切换的 profile 模板。
 - `logs/scan.log`：最近一次扫描摘要；`logs/action.log` 记录 Action 的开始和退出状态。
 
+WebUI 的“默认配置”面板可修改全局开关，也可用 `mipushctl reset-config` 恢复稳妥的 MIUI 14
+profile；该操作保留手动规则和自动扫描候选。
+
 规则 `com.example.app` 匹配从 app data dir 识别出的该包全部进程（包括自定义名称和常见的
 `com.example.app:*` 子进程），但不会误匹配 `com.example.application`。包含冒号的规则只精确
 匹配一个进程。以 `!` 开头的 deny 规则优先于手工和自动 allow。

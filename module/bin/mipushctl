@@ -85,6 +85,7 @@ usage() {
   echo "  scan                  Detect MiPush markers; --full scans all APK content"
   echo "  config                Print editable global options and active profile"
   echo "  option <key> <value> Set one validated global option"
+  echo "  reset-config          Restore the conservative MIUI 14 global defaults"
   echo "  list                  Show friendly manual and automatic app states"
   echo "  apps                  Print tab-separated app states and modes for WebUI clients"
   echo "  app <pkg> <state>     Set an app to auto, enable, or disable"
@@ -419,6 +420,13 @@ set_option() {
   ' "$OPTIONS" > "$TEMP" && commit_temp "$OPTIONS"
 }
 
+reset_config() {
+  new_temp "$OPTIONS" || return 1
+  cp -f "$MODDIR/defaults/options.conf" "$TEMP" || return 1
+  commit_temp "$OPTIONS" || return 1
+  atomic_copy "$MODDIR/defaults/profiles/miui14.properties" "$STATE/profile.properties"
+}
+
 valid_option() {
   key=$1
   value=$2
@@ -488,6 +496,11 @@ case "${1:-}" in
     ;;
   config)
     print_config
+    ;;
+  reset-config)
+    reset_config || die "Failed to restore conservative defaults."
+    echo "Restored conservative MIUI 14 defaults; manual and automatic package rules were preserved."
+    echo "Restart target apps to apply spoofing changes."
     ;;
   option)
     option_key=${2:-}

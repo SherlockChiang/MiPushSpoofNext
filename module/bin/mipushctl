@@ -448,6 +448,12 @@ valid_option() {
 }
 
 active_profile() {
+  identity=$(awk -F= '$1 == "prop.ro.mi.os.version.name" { print $2; exit }' \
+    "$STATE/profile.properties" 2>/dev/null)
+  case "$identity" in
+    OS4.0) echo hyperos4; return ;;
+    OS1.0) echo hyperos1; return ;;
+  esac
   identity=$(awk -F= '$1 == "prop.ro.miui.ui.version.name" { print $2; exit }' \
     "$STATE/profile.properties" 2>/dev/null)
   case "$identity" in

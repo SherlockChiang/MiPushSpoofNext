@@ -24,7 +24,7 @@
 | SystemProperties | 三个旧签名 | String/int/long/boolean、旧 String 重载、现代 handle 重载 |
 | primitive 类型 | 旧实现可能返回 String | 严格解析为 `int`/`long`/`boolean`，失败回原值 |
 | Build 字段 | BRAND、MANUFACTURER | 安全白名单、可配置、逐字段 fail-open |
-| 新系统 profile | 固定 MIUI 12 | 保守 MIUI 14 默认 + HyperOS 1 可选 |
+| 新系统 profile | 固定 MIUI 12 | 保守 MIUI 14 默认 + HyperOS 1/4 可选 |
 | 诊断 | 很少 | 生命周期日志、唯一 property key 观察模式、扫描日志 |
 | 更新配置 | 常需重启 | 改规则/profile 后只需强停并重启目标应用 |
 
@@ -150,7 +150,7 @@ su -c '/data/adb/modules/mipush-spoof-next/bin/mipushctl inherit-mode'
 
 默认 `miui14` profile 只修改 MiPush 判定常见的 MIUI 属性、product 分区品牌/厂商属性以及
 `Build.BRAND/MANUFACTURER`。它刻意不改 SDK、ABI、序列号、安全补丁和 fingerprint。
-另附 `hyperos1` 和复现历史 Riru 行为的 `legacy-v11`；后者包含历史兼容所需的合成
+另附 `hyperos1`、从真实小米 15 读取的 `hyperos4`，以及复现历史 Riru 行为的 `legacy-v11`；后者包含历史兼容所需的合成
 `Build.PRODUCT=Xiaomi`，只建议旧 MiPush SDK 无法被默认 profile 触发时使用。
 为保证跨 ABI 的稳定性，profile 中的字符串值目前限制为可打印 ASCII；需要非 ASCII
 `Build.MODEL` 等字段时请先验证目标 ROM，再扩展配置校验。
@@ -159,6 +159,7 @@ su -c '/data/adb/modules/mipush-spoof-next/bin/mipushctl inherit-mode'
 # 查看并切换 profile
 su -c '/data/adb/modules/mipush-spoof-next/bin/mipushctl profile'
 su -c '/data/adb/modules/mipush-spoof-next/bin/mipushctl profile hyperos1'
+su -c '/data/adb/modules/mipush-spoof-next/bin/mipushctl profile hyperos4'
 
 # 记录目标进程读取过的唯一 property key（不记录值）
 su -c '/data/adb/modules/mipush-spoof-next/bin/mipushctl observe on'

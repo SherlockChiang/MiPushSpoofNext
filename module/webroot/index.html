@@ -42,7 +42,7 @@ su -c '/data/adb/modules/mipush-spoof-next/bin/mipushctl app com.example.app dis
 </section>
 <section class="card"><h2>默认配置</h2><p class="muted">这里修改未单独覆盖应用的全局伪装和扫描设置。保存后重启目标应用才会生效。</p>
 <div class="config-grid">
-<label class="config-item"><span>默认伪装 profile</span><select id="profile"><option value="">当前为自定义</option><option value="miui14">MIUI 14（稳妥默认）</option><option value="hyperos1">HyperOS 1</option><option value="legacy-v11">Legacy V11</option></select></label>
+<label class="config-item"><span>默认伪装 profile</span><select id="profile"><option value="">当前为自定义</option><option value="miui14">MIUI 14（稳妥默认）</option><option value="hyperos1">HyperOS 1</option><option value="hyperos4">HyperOS 4（小米 15）</option><option value="legacy-v11">Legacy V11</option></select></label>
 <label class="config-item"><span class="check"><input id="spoof_properties" type="checkbox">伪装 SystemProperties</span><span class="muted">修改选中进程读取的 Xiaomi 属性。</span></label>
 <label class="config-item"><span class="check"><input id="spoof_build_fields" type="checkbox">伪装 Build 字段</span><span class="muted">只修改 profile 白名单中的字符串字段。</span></label>
 <label class="config-item"><span class="check"><input id="observe_properties" type="checkbox">观察属性读取</span><span class="muted">只记录属性名，不记录属性值。</span></label>
@@ -100,7 +100,7 @@ function setConfigControls(values){
   CONFIG_KEYS.forEach((key)=>{const control=byId(key);if(!control)return;if(control.type==="checkbox")control.checked=values[key]==="true";else control.value=values[key]||""});
   configProfile=values.profile||"";
   const profile=byId("profile");
-  if(["miui14","hyperos1","legacy-v11"].includes(configProfile)){profile.value=configProfile;byId("config-note").textContent=""}
+  if(["miui14","hyperos1","hyperos4","legacy-v11"].includes(configProfile)){profile.value=configProfile;byId("config-note").textContent=""}
   else{profile.value="";byId("config-note").textContent="当前 profile 为自定义内容，选择内置 profile 后才会替换。"}
 }
 async function loadConfig(){setConfigControls(parseConfig(await run(CONTROL+" config")))}

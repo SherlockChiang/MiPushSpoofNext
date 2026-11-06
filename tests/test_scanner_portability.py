@@ -11,10 +11,11 @@ class ScannerPortabilityTest(unittest.TestCase):
         self.assertIn(r"lib\/[^\/]+\/[^\/]+\.so", source)
         self.assertNotIn(r"lib\/[^/]+\/[^/]+\.so", source)
 
-    def test_action_forces_full_append_scan_after_upgrades(self):
+    def test_action_uses_configured_append_scan(self):
         source = (ROOT / "module/action.sh").read_text(encoding="utf-8")
-        self.assertIn('echo "action=scan --append --full"', source)
-        self.assertIn('mipushctl" scan --append --full', source)
+        self.assertIn('echo "action=scan --append"', source)
+        self.assertIn('mipushctl" scan --append\n', source)
+        self.assertNotIn('scan --append --full', source)
 
 
 if __name__ == "__main__":

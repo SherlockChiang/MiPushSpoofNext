@@ -12,7 +12,7 @@
 - NDK r27d 四 ABI 编译，链接器设置 `max-page-size=16384`。
 - `scripts/verify_zip.py`：精确安装文件清单、源码/生成 so 逐字节一致、路径安全、CRC、ELF
   magic/class/machine、16 KiB 对齐、Zygisk 导出入口和 native 依赖。
-- Action 使用 `scan --append --full`：强制全量深扫、保留已有自动候选并追加新发现；普通 `scan` 重建候选文件并遵循当前配置。
+- Action 使用 `scan --append`：遵循当前配置、保留已有自动候选并追加新发现；需要完整排查时单独验证 `scan --append --full`，普通 `scan` 重建候选文件。
 - Action/CLI 扫描期间应在输出中显示包记录进度，长扫描不应表现为无响应。
 - 默认扫描系统与第三方包，检查 PackageManager 标记、split APK 的 manifest/resources、dex/native
   library 字符串，并运行可用的 `dexlist`。扫描结果在状态目录内创建新 inode 后原子替换；单个

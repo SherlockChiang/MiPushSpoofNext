@@ -9,6 +9,14 @@ if [[ -z "$NDK" || ! -x "$NDK/ndk-build" ]]; then
   exit 2
 fi
 
+NDK_REVISION="unknown"
+NDK_RELEASE="unknown"
+if [[ -f "$NDK/source.properties" ]]; then
+  NDK_REVISION="$(sed -n 's/^Pkg\.Revision[[:space:]]*=[[:space:]]*//p' "$NDK/source.properties" | head -n 1)"
+  NDK_RELEASE="$(sed -n 's/^Pkg\.ReleaseName[[:space:]]*=[[:space:]]*//p' "$NDK/source.properties" | head -n 1)"
+fi
+echo "Using Android NDK $NDK_RELEASE (revision ${NDK_REVISION:-unknown}): $NDK"
+
 python3 "$ROOT/scripts/lint_project.py" "$ROOT"
 python3 -m unittest discover -s "$ROOT/tests" -p 'test_*.py' -v
 

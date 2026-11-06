@@ -36,6 +36,18 @@ if (-not $NdkPath) {
 if (-not $NdkPath -or -not (Test-Path -LiteralPath (Join-Path $NdkPath "ndk-build.cmd"))) {
     throw "Android NDK not found. Pass -NdkPath or set ANDROID_NDK_HOME."
 }
+$NdkRevision = "unknown"
+$NdkRelease = "unknown"
+$NdkProperties = Join-Path $NdkPath "source.properties"
+if (Test-Path -LiteralPath $NdkProperties) {
+    $NdkRevision = (Get-Content -LiteralPath $NdkProperties |
+        Where-Object { $_ -match '^Pkg\.Revision\s*=' } |
+        Select-Object -First 1) -replace '^.*=\s*', ''
+    $NdkRelease = (Get-Content -LiteralPath $NdkProperties |
+        Where-Object { $_ -match '^Pkg\.ReleaseName\s*=' } |
+        Select-Object -First 1) -replace '^.*=\s*', ''
+}
+Write-Host "Using Android NDK $NdkRelease (revision $NdkRevision): $NdkPath"
 
 $Python = Get-Command python -ErrorAction SilentlyContinue
 if (-not $Python) { $Python = Get-Command py -ErrorAction Stop }

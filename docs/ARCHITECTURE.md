@@ -18,7 +18,7 @@
 Zygisk 会调用 server specialization 回调，但模块立即请求卸载，不在 `system_server`
 安装 hook 或保留自身 so；模块也不挂普通 Java/ART 方法。
 
-Action 入口立即打印进度并调用追加扫描，不读取输入设备事件；默认配置启用全量深扫。扫描器先检查包元数据，再遍历每个 split APK
+Action 入口立即打印进度并调用强制全量追加扫描，不读取输入设备事件；即使设备保留旧版 options.conf，也不会退化为快速或限大小扫描。扫描器先检查包元数据，再遍历每个 split APK
 的 manifest/resources、dex 与 native library；`--append` 模式保留已有自动候选并去重追加新结果，
 单个 APK 失败只标记 partial scan，不阻断其他包。
 

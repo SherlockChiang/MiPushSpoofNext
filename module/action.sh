@@ -7,15 +7,18 @@ LOG="$STATE/logs/action.log"
 mkdir -p "$STATE/logs" 2>/dev/null
 chmod 0700 "$STATE/logs" 2>/dev/null
 
-echo "MiPush Spoof Next: starting package scan (append mode, full defaults)..."
+echo "MiPush Spoof Next: starting full package scan (append mode)..."
 echo "Details will be written to $STATE/logs/scan.log."
 {
   echo "action_time=$(date '+%Y-%m-%dT%H:%M:%S%z')"
-  echo "action=scan --append"
+  echo "action=scan --append --full"
   echo "status=started"
 } > "$LOG.tmp.$$" 2>/dev/null && chmod 0600 "$LOG.tmp.$$" 2>/dev/null && mv -f "$LOG.tmp.$$" "$LOG" 2>/dev/null
 
-"$MODDIR/bin/mipushctl" scan --append
+# --full is intentional: an upgraded module may retain an older options.conf.
+# Action must remain a complete, hardened scan regardless of those persisted
+# limits, while still appending to the user's existing automatic candidates.
+"$MODDIR/bin/mipushctl" scan --append --full
 status=$?
 if [ "$status" -eq 0 ]; then
   echo "MiPush Spoof Next: scan finished."

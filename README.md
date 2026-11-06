@@ -67,8 +67,8 @@ DenyList/卸载列表，需先将其移出，否则 Zygisk 模块不会进入该
 manifest/resources、dex、native library 字符串，并运行 ART `dexlist`（可用时）。`scan_deep=false`
 只关闭 dexlist 探测，archive 扫描仍保留；默认不限制单个 split APK 大小。扫描器是安全的候选
 生成器，不是绝对判断；运行时解密、完全字符串加密或网络下发的 SDK 仍可能漏报。单个包读取
-失败会记录到 `scan.log`，不会阻断其他包的候选追加。Action 使用 `scan --append` 保留
-历史自动候选并追加新发现；普通 `scan` 仍可重建自动候选列表。高级用户仍可精确管理单个
+失败会记录到 `scan.log`，不会阻断其他包的候选追加。Action 使用 `scan --append --full` 强制
+完整深扫，同时保留历史自动候选并追加新发现；普通 `scan` 仍可重建自动候选列表。高级用户仍可精确管理单个
 子进程；旧版 `add/deny/remove` 命令也继续兼容：
 
 Action 和 CLI 会每处理约 25 个包输出一次进度；完整扫描耗时较长时可在管理器输出或

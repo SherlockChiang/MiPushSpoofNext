@@ -27,8 +27,10 @@ if (-not $NdkPath) {
     }
 }
 if (-not $NdkPath) {
-    $candidate = Join-Path $env:USERPROFILE "ndk\27.2.12479018"
-    if (Test-Path -LiteralPath $candidate) { $NdkPath = $candidate }
+    foreach ($candidateVersion in @("27.3.13750724", "27.2.12479018")) {
+        $candidate = Join-Path $env:USERPROFILE "ndk\$candidateVersion"
+        if (Test-Path -LiteralPath $candidate) { $NdkPath = $candidate; break }
+    }
 }
 
 if (-not $NdkPath -or -not (Test-Path -LiteralPath (Join-Path $NdkPath "ndk-build.cmd"))) {

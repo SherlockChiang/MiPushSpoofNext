@@ -215,8 +215,8 @@ MiPush SDK 版本均兼容；请按 [测试清单](docs/TESTING.md) 补做自己
 ./scripts/build.ps1
 ```
 
-脚本会优先识别 `%LOCALAPPDATA%\Android\Sdk`，然后查找 SDK side-by-side 的 NDK；也支持把
-`27.2.12479018` 解压到 `%USERPROFILE%\ndk\27.2.12479018`。如果 NDK 尚未安装，可运行
+脚本会优先识别 `%LOCALAPPDATA%\Android\Sdk`，然后查找 SDK side-by-side 的 NDK；r27d 的
+SDK revision 为 `27.3.13750724`。也支持把对应版本解压到 `%USERPROFILE%\ndk\27.3.13750724`。如果 NDK 尚未安装，可运行
 `./scripts/android-env.ps1 -InstallR27d`，该命令需要 SDK Manager 能访问 Google 下载源。
 
 或：

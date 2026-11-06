@@ -37,8 +37,10 @@ if (-not $NdkPath) {
     }
 }
 if (-not $NdkPath) {
-    $candidate = Join-Path $env:USERPROFILE "ndk\27.2.12479018"
-    if (Test-Path -LiteralPath $candidate) { $NdkPath = $candidate }
+    foreach ($candidateVersion in @("27.3.13750724", "27.2.12479018")) {
+        $candidate = Join-Path $env:USERPROFILE "ndk\$candidateVersion"
+        if (Test-Path -LiteralPath $candidate) { $NdkPath = $candidate; break }
+    }
 }
 
 $env:JAVA_HOME = $javaCandidates
@@ -60,9 +62,9 @@ if ($InstallR27d -and -not $NdkPath) {
         (Join-Path $sdkRoot "cmdline-tools\latest\cmdline-tools\bin\sdkmanager.bat")
     ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
     if (-not $sdkManager) { throw "sdkmanager.bat not found under $sdkRoot." }
-    & $sdkManager --sdk_root=$sdkRoot "ndk;27.2.12479018"
+    & $sdkManager --sdk_root=$sdkRoot "ndk;27.3.13750724"
     if ($LASTEXITCODE -ne 0) { throw "sdkmanager failed to install NDK r27d." }
-    $env:ANDROID_NDK_HOME = Join-Path $sdkRoot "ndk\27.2.12479018"
+    $env:ANDROID_NDK_HOME = Join-Path $sdkRoot "ndk\27.3.13750724"
     $env:ANDROID_NDK_ROOT = $env:ANDROID_NDK_HOME
 }
 

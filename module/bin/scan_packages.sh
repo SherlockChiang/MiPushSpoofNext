@@ -140,7 +140,14 @@ if [ "$scan_rc" -ne 0 ]; then
 fi
 
 scan_incomplete=0
+package_total=$(wc -l < "$TMP/packages" | tr -d ' ')
+package_index=0
+echo "MiPush scan: inspecting $package_total package records..."
 while IFS= read -r line; do
+  package_index=$((package_index + 1))
+  if [ "$package_index" -eq 1 ] || [ $((package_index % 25)) -eq 0 ]; then
+    echo "MiPush scan: inspected $package_index/$package_total package records..."
+  fi
   case "$line" in
     package:*=*) ;;
     *) continue ;;

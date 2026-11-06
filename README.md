@@ -71,6 +71,9 @@ manifest/resources、dex、native library 字符串，并运行 ART `dexlist`（
 历史自动候选并追加新发现；普通 `scan` 仍可重建自动候选列表。高级用户仍可精确管理单个
 子进程；旧版 `add/deny/remove` 命令也继续兼容：
 
+Action 和 CLI 会每处理约 25 个包输出一次进度；完整扫描耗时较长时可在管理器输出或
+`logs/scan.log` 中确认仍在运行。
+
 ```sh
 su -c '/data/adb/modules/mipush-spoof-next/bin/mipushctl disable com.example.app:camera'
 su -c '/data/adb/modules/mipush-spoof-next/bin/mipushctl auto com.example.app:camera'

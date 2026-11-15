@@ -47,7 +47,7 @@ su -c '/data/adb/modules/mipush-spoof-next/bin/mipushctl app com.example.app dis
 <label class="config-item"><span class="check"><input id="spoof_build_fields" type="checkbox">伪装 Build 字段</span><span class="muted">只修改 profile 白名单中的字符串字段。</span></label>
 <label class="config-item"><span class="check"><input id="observe_properties" type="checkbox">观察属性读取</span><span class="muted">只记录属性名，不记录属性值。</span></label>
 <label class="config-item"><span class="check"><input id="scan_system_apps" type="checkbox">扫描系统应用</span><span class="muted">关闭后只扫描第三方应用。</span></label>
-<label class="config-item"><span class="check"><input id="scan_deep" type="checkbox">深度扫描 APK</span><span class="muted">检查 dex、resources 和 native 库。</span></label>
+<label class="config-item"><span class="check"><input id="scan_deep" type="checkbox">深度扫描 APK</span><span class="muted">额外检查 resources 和 native 库；关闭后只看包信息、manifest 和 dex。</span></label>
 <label class="config-item"><span>单个 APK 大小上限（字节）</span><input id="scan_max_apk_bytes" type="number" min="0" max="4294967295" step="1"><span class="muted">填 0 表示不限制。</span></label>
 <label class="config-item"><span>日志级别</span><select id="log_level"><option value="0">0 · 仅错误</option><option value="1">1 · 常规（推荐）</option><option value="2">2 · 调试</option></select></label>
 </div><div class="config-actions"><button id="save-config" class="primary" type="button">保存默认配置</button><button id="reset-config" type="button">恢复稳妥默认</button><span id="config-note" class="config-note"></span></div>

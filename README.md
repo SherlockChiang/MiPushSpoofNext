@@ -64,12 +64,16 @@ su -c '/data/adb/modules/mipush-spoof-next/bin/mipushctl app com.example.app dis
 DenyList/卸载列表，需先将其移出，否则 Zygisk 模块不会进入该进程。
 
 扫描器默认检查系统与第三方包（受保护核心包除外）的 PackageManager 标记、所有 split APK 的
-manifest/resources、dex、native library 字符串，并运行 ART `dexlist`（可用时）。`scan_deep=false`
-只关闭 dexlist 探测，archive 扫描仍保留；默认不限制单个 split APK 大小。扫描器是安全的候选
+manifest/resources、dex、native library 字符串，并运行 ART `dexlist`（可用时）。只有完整限定的
+MiPush SDK 标识才算命中（`com.xiaomi.mipush.`/`com.xiaomi.push.`、`MiPushClient`、
+`XMPushService`、`permission.MIPUSH_RECEIVE`），区分大小写；单独出现的 `mipush`、`xmpush`、
+`RECEIVE_MESSAGE` 不再算命中。`scan_deep=false` 只检查包信息、manifest 和 dex，不看 resources、
+native 库，也不运行 dexlist；默认不限制单个 split APK 大小。扫描器是安全的候选
 生成器，不是绝对判断；运行时解密、完全字符串加密或网络下发的 SDK 仍可能漏报。单个包读取
-失败会记录到 `scan.log`，不会阻断其他包的候选追加。Action 使用 `scan --append` 按当前配置扫描，
-保留历史自动候选并追加新发现；需要一次不受当前扫描限制影响的排查时，可手动执行 `scan --full`；普通
-`scan` 仍可重建自动候选列表。高级用户仍可精确管理单个
+失败会记录到 `scan.log`（`unverified=`），不会阻断其他包；这类包如果原本就在自动候选里会原样保留，
+不会因为一次读取失败被移除。Action 使用 `scan --append` 按当前配置扫描，保留仍然安装的历史自动候选、
+移除已卸载的包并追加新发现；需要一次不受当前扫描限制影响的排查时，可手动执行 `scan --full`；普通
+`scan` 会重建自动候选列表，用来清掉不再命中的包。高级用户仍可精确管理单个
 子进程；旧版 `add/deny/remove` 命令也继续兼容：
 
 Action 和 CLI 会每处理约 25 个包输出一次进度；完整扫描耗时较长时可在管理器输出或
@@ -112,7 +116,7 @@ Release 附件尚未就绪时误报更新。该格式与 Magisk 官方模块更�
 - `profiles/`：可切换的 profile 模板。
 - `logs/scan.log`：最近一次扫描摘要；`logs/action.log` 记录 Action 的开始和退出状态。
 
-WebUI 的“默认配置”面板可修改全局开关，也可用 `mipushctl reset-config` 恢复稳妥的 MIUI 14
+WebUI 的“默认配置”面板可修改全局开关，也可用 `mipushctl reset-config` 恢复出厂 options.conf 和 MIUI 14
 profile；该操作保留手动规则和自动扫描候选。
 
 规则 `com.example.app` 匹配从 app data dir 识别出的该包全部进程（包括自定义名称和常见的

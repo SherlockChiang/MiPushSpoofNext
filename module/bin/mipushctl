@@ -85,7 +85,7 @@ usage() {
   echo "  scan                  Detect MiPush markers; --full scans all APK content"
   echo "  config                Print editable global options and active profile"
   echo "  option <key> <value> Set one validated global option"
-  echo "  reset-config          Restore the conservative MIUI 14 global defaults"
+  echo "  reset-config          Restore shipped options and the MIUI 14 profile"
   echo "  list                  Show friendly manual and automatic app states"
   echo "  apps                  Print tab-separated app states and modes for WebUI clients"
   echo "  app <pkg> <state>     Set an app to auto, enable, or disable"
@@ -468,7 +468,7 @@ print_config() {
   for key in log_level spoof_properties spoof_build_fields observe_properties \
     scan_system_apps scan_deep scan_max_apk_bytes; do
     value=$(awk -F= -v key="$key" '$1 == key { print $2; exit }' "$OPTIONS" 2>/dev/null)
-    [ -n "$value" ] || value=unset
+    [ -n "$value" ] || value="unset"
     printf '%s=%s\n' "$key" "$value"
   done
   printf 'profile=%s\n' "$(active_profile)"
@@ -504,8 +504,8 @@ case "${1:-}" in
     print_config
     ;;
   reset-config)
-    reset_config || die "Failed to restore conservative defaults."
-    echo "Restored conservative MIUI 14 defaults; manual and automatic package rules were preserved."
+    reset_config || die "Failed to restore default configuration."
+    echo "Restored shipped options and the MIUI 14 profile; manual and automatic package rules were preserved."
     echo "Restart target apps to apply spoofing changes."
     ;;
   option)

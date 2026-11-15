@@ -139,6 +139,19 @@ if [ "$scan_rc" -ne 0 ]; then
   fail_scan "package enumeration failed"
 fi
 
+# Only fully qualified MiPush SDK identifiers count. Bare words such as "mipush"
+# or RECEIVE_MESSAGE also occur in push aggregators and unrelated apps, and a
+# false positive here becomes an injected process.
+MARKERS='com[./]xiaomi[./](mipush|push)[./]|MiPushClient|XMPushService|permission\.MIPUSH_RECEIVE'
+
+# Full installed set, independent of scan_system_apps, so append mode can drop
+# candidates whose package has been uninstalled.
+cmd package list packages > "$TMP/installed-raw" 2>> "$TMP/package-list.err" || \
+  fail_scan "installed package enumeration failed"
+sed -n 's/^package://p' "$TMP/installed-raw" > "$TMP/installed" || \
+  fail_scan "cannot read installed package list"
+: > "$TMP/failed" || fail_scan "cannot initialize failure list"
+
 scan_incomplete=0
 package_total=$(wc -l < "$TMP/packages" | tr -d ' ')
 package_index=0
@@ -165,14 +178,15 @@ while IFS= read -r line; do
   # Check package metadata first, then inspect every split APK. Hardened apps
   # may hide components or use obfuscated class names, so metadata is only a
   # positive fast path; a miss must continue into the archive scan.
+  # package_failed means this package could not be fully inspected: unless a
+  # marker is found anyway, its previous candidate state is kept as it was.
+  package_failed=0
   if command -v dumpsys >/dev/null 2>&1; then
     if ! dumpsys package "$package" > "$TMP/package-dump" 2>/dev/null; then
       echo "package_dump_failed=$package" >> "$TMP/errors"
-      scan_incomplete=1
+      package_failed=1
     else
-      grep -q -i -E \
-        'com\.xiaomi\.(mipush|push)(\.|/)|MiPush(Client)?|PushMessageHandler|XMPush(Service)?|MESSAGE_ARRIVED|RECEIVE_MESSAGE' \
-        "$TMP/package-dump"
+      grep -q -E "$MARKERS" "$TMP/package-dump"
       component_status=$?
       if [ "$component_status" -eq 0 ]; then
         echo "$package component_marker" >> "$TMP/found"
@@ -180,20 +194,20 @@ while IFS= read -r line; do
       fi
       if [ "$component_status" -gt 1 ]; then
         echo "package_marker_scan_failed=$package" >> "$TMP/errors"
-        scan_incomplete=1
+        package_failed=1
       fi
     fi
   fi
 
   if ! pm path "$package" > "$TMP/apks" 2>/dev/null || [ ! -s "$TMP/apks" ]; then
     echo "package_path_failed=$package" >> "$TMP/errors"
+    echo "$package" >> "$TMP/failed"
     scan_incomplete=1
     continue
   fi
 
   found=0
   found_reason=
-  package_failed=0
   while IFS= read -r apk_line; do
     case "$apk_line" in package:*) apk=${apk_line#package:} ;; *) continue ;; esac
     [ -f "$apk" ] || { echo "apk_missing=$package:$apk" >> "$TMP/errors"; package_failed=1; continue; }
@@ -214,19 +228,15 @@ while IFS= read -r line; do
     esac
     if [ "$scan_max_apk_bytes" -ne 0 ] && [ "$apk_size" -gt "$scan_max_apk_bytes" ]; then
       echo "apk_skipped_large=$package:$apk:$apk_size" >> "$TMP/skipped"
-      scan_incomplete=1
+      package_failed=1
       continue
     fi
 
-    # ART dexlist is useful when available, but raw archive scanning remains
+    # ART dexlist is a deep-scan fast path only; the archive scan below remains
     # authoritative because hardened/obfuscated packages may not expose names.
-    fast_status=1
-    fast_reason=dexlist_unavailable
     if [ "$scan_deep" = "true" ] && command -v dexlist >/dev/null 2>&1; then
       if dexlist "$apk" > "$TMP/dexlist" 2> "$TMP/dexlist.err"; then
-        grep -q -i -E \
-          'com([./])xiaomi([./])(mipush|push)|MiPush(Client)?|PushMessageHandler|XMPush(Service)?|mipush|xmpush' \
-          "$TMP/dexlist"
+        grep -q -E "$MARKERS" "$TMP/dexlist"
         fast_status=$?
         if [ "$fast_status" -eq 0 ]; then
           found=1
@@ -235,13 +245,9 @@ while IFS= read -r line; do
         fi
         if [ "$fast_status" -gt 1 ]; then
           echo "dexlist_marker_scan_failed=$package:$apk" >> "$TMP/errors"
-          scan_incomplete=1
-          continue
         fi
-        fast_reason=dexlist_no_public_marker
       else
         echo "dexlist_failed=$package:$apk" >> "$TMP/errors"
-        fast_reason=dexlist_failed_deep_fallback
       fi
     fi
 
@@ -250,29 +256,39 @@ while IFS= read -r line; do
       package_failed=1
       continue
     fi
-    awk '$NF ~ /^(AndroidManifest\.xml|resources\.arsc|classes([0-9]+)?\.dex|lib\/[^\/]+\/[^\/]+\.so)$/ { print $NF }' \
-      "$TMP/archive-list" > "$TMP/scan-entries" || {
-      echo "dex_list_failed=$package:$apk" >> "$TMP/errors"
+    # The standard scan reads the manifest and dex files. scan_deep adds the
+    # resource table and native libraries, which is slower and matches more.
+    if [ "$scan_deep" = "true" ]; then
+      awk '$NF ~ /^(AndroidManifest\.xml|resources\.arsc|classes([0-9]+)?\.dex|lib\/[^\/]+\/[^\/]+\.so)$/ { print $NF }' \
+        "$TMP/archive-list" > "$TMP/scan-entries"
+    else
+      awk '$NF ~ /^(AndroidManifest\.xml|classes([0-9]+)?\.dex)$/ { print $NF }' \
+        "$TMP/archive-list" > "$TMP/scan-entries"
+    fi || {
+      echo "entry_list_failed=$package:$apk" >> "$TMP/errors"
       package_failed=1
       continue
     }
     while IFS= read -r entry; do
       [ -n "$entry" ] || continue
-      # Writing every dex to a temporary file is acceptable only in the
-      # deep path lets us distinguish a corrupt/truncated ZIP from a valid
-      # binary with no marker. Search dex, native libraries, and resources.
+      # Extract to a file first so a corrupt/truncated ZIP is distinguishable
+      # from a valid binary with no marker.
       if ! unzip -p "$apk" "$entry" > "$TMP/entry-bytes" 2>/dev/null; then
         echo "entry_extract_failed=$package:$apk:$entry" >> "$TMP/errors"
         package_failed=1
         break
       fi
-      grep -q -i -E \
-        'com([./])xiaomi([./])(mipush|push)|MiPush(Client)?|PushMessageHandler|XMPush(Service)?|mipush|xmpush|MESSAGE_ARRIVED|RECEIVE_MESSAGE' \
-        "$TMP/entry-bytes"
+      # Dex and ELF string tables are NUL separated; split on NUL so a grep
+      # that stops at the first NUL of a line still sees every string.
+      tr '\000' '\n' < "$TMP/entry-bytes" | grep -q -E "$MARKERS"
       grep_status=$?
       if [ "$grep_status" -eq 0 ]; then
         found=1
-        found_reason=dex_marker
+        case "$entry" in
+          *.dex) found_reason=dex_marker ;;
+          *.so) found_reason=native_marker ;;
+          *) found_reason=resource_marker ;;
+        esac
         break
       fi
       if [ "$grep_status" -gt 1 ]; then
@@ -284,25 +300,50 @@ while IFS= read -r line; do
     [ "$found" -eq 0 ] || break
   done < "$TMP/apks"
 
-  if [ "$package_failed" -ne 0 ]; then
-    scan_incomplete=1
-  elif [ "$found" -ne 0 ]; then
+  if [ "$found" -ne 0 ]; then
     echo "$package $found_reason" >> "$TMP/found"
+  elif [ "$package_failed" -ne 0 ]; then
+    echo "$package" >> "$TMP/failed"
+    scan_incomplete=1
   fi
 done < "$TMP/packages"
 
+# Print the lines of file $2 that are (mode "in") or are not (mode "out")
+# listed in file $1. getline keeps this correct when either file is empty.
+filter_lines() {
+  awk -v list="$1" -v mode="$3" '
+    BEGIN { while ((getline entry < list) > 0) listed[entry] = 1 }
+    (($0 in listed) && mode == "in") || (!($0 in listed) && mode == "out")
+  ' "$2"
+}
+count_lines() {
+  wc -l < "$1" | tr -d ' '
+}
+
 awk '{ print $1 }' "$TMP/found" > "$TMP/found-packages" || fail_scan "cannot read scan result"
-sort -u "$TMP/found-packages" > "$TMP/result" || fail_scan "cannot sort scan result"
-found_count=$(wc -l < "$TMP/result" | tr -d ' ')
-previous_count=0
-if [ "$APPEND" -eq 1 ] && [ -f "$OUTPUT" ]; then
-  previous_count=$(grep -E -c '^[A-Za-z0-9._-]+$' "$OUTPUT" 2>/dev/null || true)
-  {
-    grep -E '^[A-Za-z0-9._-]+$' "$OUTPUT" 2>/dev/null || true
-    cat "$TMP/result"
-  } | awk 'NF && !seen[$0]++' > "$TMP/merged" || fail_scan "cannot merge scan result"
-  mv -f "$TMP/merged" "$TMP/result" || fail_scan "cannot finalize merged scan result"
+sort -u "$TMP/found-packages" > "$TMP/detected" || fail_scan "cannot sort scan result"
+: > "$TMP/previous" || fail_scan "cannot initialize previous result"
+if [ -f "$OUTPUT" ]; then
+  grep -E '^[A-Za-z0-9._-]+$' "$OUTPUT" > "$TMP/previous" 2>/dev/null || true
 fi
+# Carry over previous candidates the scan could not judge:
+#   --append  keeps every previous candidate that is still installed;
+#   rebuild   keeps only those whose inspection failed this time.
+if [ "$APPEND" -eq 1 ]; then
+  filter_lines "$TMP/installed" "$TMP/previous" in > "$TMP/kept" || fail_scan "cannot merge scan result"
+else
+  filter_lines "$TMP/failed" "$TMP/previous" in > "$TMP/kept" || fail_scan "cannot merge scan result"
+fi
+filter_lines "$TMP/detected" "$TMP/kept" out > "$TMP/retained" || fail_scan "cannot merge scan result"
+filter_lines "$TMP/previous" "$TMP/detected" out > "$TMP/new" || fail_scan "cannot merge scan result"
+filter_lines "$TMP/installed" "$TMP/previous" out > "$TMP/uninstalled" || fail_scan "cannot merge scan result"
+cat "$TMP/detected" "$TMP/retained" > "$TMP/merged" || fail_scan "cannot merge scan result"
+sort -u "$TMP/merged" > "$TMP/result" || fail_scan "cannot finalize scan result"
+found_count=$(count_lines "$TMP/detected")
+new_count=$(count_lines "$TMP/new")
+retained_count=$(count_lines "$TMP/retained")
+pruned_count=0
+[ "$APPEND" -eq 0 ] || pruned_count=$(count_lines "$TMP/uninstalled")
 # Create the replacement inode inside the protected state directory. A
 # cross-directory rename from /data/local/tmp can retain the wrong SELinux
 # context on some Android/provider combinations.
@@ -368,7 +409,7 @@ while IFS= read -r package; do
     inherit|full|properties|build|observe) ;;
     *) [ "$mode" = invalid ] || mode="invalid:${mode:-unreadable}"; action=skip ;;
   esac
-  echo "candidate=$package reason=${reason:-unknown} rule=$rule mode=$mode action=$action" \
+  echo "candidate=$package reason=${reason:-retained} rule=$rule mode=$mode action=$action" \
     "hardening=$(hardening_of "$package")" >> "$TMP/decisions"
 done < "$OUTPUT"
 
@@ -376,25 +417,19 @@ count=$(wc -l < "$OUTPUT" | tr -d ' ')
 {
   echo "scan_time=$(date '+%Y-%m-%dT%H:%M:%S%z')"
   echo "append_mode=$APPEND"
-  echo "new_detected=$found_count"
-  echo "retained=$previous_count"
+  echo "matched=$found_count"
+  echo "new_detected=$new_count"
+  echo "retained=$retained_count"
+  echo "pruned_uninstalled=$pruned_count"
   if [ "$scan_incomplete" -eq 0 ]; then
     echo "status=ok"
   else
     echo "status=ok_with_skips"
-    skipped_count=$(wc -l < "$TMP/skipped" | tr -d ' ')
-    skipped_large=$(grep -c '^apk_skipped_large=' "$TMP/skipped" 2>/dev/null || true)
-    skipped_fast=$(grep -c -E '^(apk_deep_scan_disabled|package_fast_scan_no_marker)=' \
-      "$TMP/skipped" 2>/dev/null || true)
-    skipped_component=$(grep -c '^package_fast_scan_no_marker=' "$TMP/skipped" 2>/dev/null || true)
-    echo "skipped_total=$skipped_count"
-    echo "skipped_fast=$skipped_fast"
-    echo "skipped_component=$skipped_component"
-    echo "skipped_large=$skipped_large"
+    echo "skipped_large=$(count_lines "$TMP/skipped")"
     sed 's/^/skipped=/' "$TMP/skipped"
-    error_count=$(wc -l < "$TMP/errors" | tr -d ' ')
-    echo "errors=$error_count"
+    echo "errors=$(count_lines "$TMP/errors")"
     sed 's/^/error=/' "$TMP/errors"
+    sed 's/^/unverified=/' "$TMP/failed"
   fi
   echo "detected=$count"
   sed 's/^/package=/' "$OUTPUT"
@@ -406,9 +441,11 @@ if ! chmod 0600 "$LOG.tmp.$$" || ! mv -f "$LOG.tmp.$$" "$LOG"; then
 fi
 
 if [ "$APPEND" -eq 1 ]; then
-  echo "Appended $found_count newly detected app(s); retained $previous_count existing candidate(s)."
+  echo "Append scan: $new_count new, $retained_count kept, $pruned_count uninstalled removed; $count candidate(s):"
 else
-  echo "Detected $count app(s) containing MiPush SDK markers:"
+  echo "Detected $count app(s) containing MiPush SDK markers ($new_count new):"
+  [ "$retained_count" -eq 0 ] || \
+    echo "Kept $retained_count earlier candidate(s) that could not be inspected this time."
 fi
 if [ "$count" -gt 0 ]; then
   awk '{

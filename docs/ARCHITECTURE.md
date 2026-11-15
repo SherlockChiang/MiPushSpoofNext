@@ -19,8 +19,9 @@ Zygisk 会调用 server specialization 回调，但模块立即请求卸载，�
 安装 hook 或保留自身 so；模块也不挂普通 Java/ART 方法。
 
 Action 入口立即打印进度并调用追加扫描，不读取输入设备事件；扫描范围遵循当前 options.conf，必要时可由 CLI 显式请求全量扫描。扫描器先检查包元数据，再遍历每个 split APK
-的 manifest/resources、dex 与 native library；`--append` 模式保留已有自动候选并去重追加新结果，
-单个 APK 失败只标记 partial scan，不阻断其他包。
+的 manifest/resources、dex 与 native library；`--append` 模式保留仍然安装的自动候选、移除已卸载的包并去重追加新结果，
+单个 APK 失败只标记 partial scan，不阻断其他包；检查失败的包保留原有候选状态。命中只认完整限定的
+MiPush SDK 标识，`scan_deep=false` 时不检查 resources 与 native library。
 
 ## 目标选择与包级模式
 

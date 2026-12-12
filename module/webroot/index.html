@@ -15,14 +15,20 @@ h1{margin:0;font-size:24px}h2{margin:0;font-size:18px}p{margin:7px 0}.muted{colo
 .toolbar,.form{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:13px}button,input,select{min-height:42px;border-radius:10px;border:1px solid var(--line);font:inherit}button{padding:0 13px;background:var(--card);color:var(--fg);cursor:pointer}button.primary{background:var(--blue);border-color:var(--blue);color:#fff}button.danger{color:var(--red)}button:disabled{opacity:.5;cursor:wait}input,select{padding:0 11px;background:var(--card);color:var(--fg)}.form input{flex:1 1 230px}.check{display:inline-flex;align-items:center;gap:7px;color:var(--muted)}.check input{min-height:18px;width:18px;accent-color:var(--blue)}
 #status{min-height:24px;margin-top:10px;color:var(--muted)}#status.ok{color:var(--green)}#status.error{color:var(--red)}
 #filter{width:100%;margin-top:6px}.unsupported{border-color:#c58a00;background:#fff8df}.unsupported[hidden]{display:none}@media(prefers-color-scheme:dark){.unsupported{background:#3b3218}}
-table{width:100%;margin-top:12px;border-collapse:collapse}th,td{padding:10px 5px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}th{font-size:13px;color:var(--muted)}td.pkg{font:13px ui-monospace,SFMono-Regular,monospace;overflow-wrap:anywhere}.app-name{display:block;font-weight:600}.badge{display:inline-block;padding:3px 8px;border-radius:999px;font-size:12px;white-space:nowrap}.badge.enabled,.badge.auto-enabled{color:var(--green);background:var(--greenbg)}.badge.disabled{color:var(--red);background:var(--redbg)}.badge.auto-inactive,.badge.custom,.badge.protected{color:var(--muted);background:#e9edf1}@media(prefers-color-scheme:dark){.badge.auto-inactive,.badge.custom,.badge.protected{background:#303840}}
+table{width:100%;margin-top:12px;border-collapse:collapse}th,td{padding:10px 5px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}th{font-size:13px;color:var(--muted)}td.pkg{font:13px ui-monospace,SFMono-Regular,monospace;overflow-wrap:anywhere}.app-name{display:block;font-weight:600}.badge{display:inline-block;padding:3px 8px;border-radius:999px;font-size:12px;white-space:nowrap}.badge.enabled,.badge.custom{color:var(--green);background:var(--greenbg)}.badge.disabled{color:var(--red);background:var(--redbg)}.badge.pending,.badge.inactive,.badge.protected{color:var(--muted);background:#e9edf1}@media(prefers-color-scheme:dark){.badge.pending,.badge.inactive,.badge.protected{background:#303840}}
 .actions{display:flex;justify-content:flex-end;gap:5px;flex-wrap:wrap}.actions button{min-height:34px;padding:0 8px;font-size:12px}
 tr.has-mode td{border-bottom:0;padding-bottom:3px}tr.mode-row td{padding-top:0}.mode{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;font-size:12px;color:var(--muted)}.mode-button{display:inline-flex;align-items:center;gap:6px;min-height:34px;max-width:100%;padding:0 12px;border-radius:999px;font-size:12px}.mode-button .chev{color:var(--muted);font-size:14px;line-height:1}.mode-button.invalid{color:var(--red);border-color:var(--red)}
 .sheet{position:fixed;inset:0;z-index:10}.sheet[hidden]{display:none}.sheet-backdrop{position:absolute;inset:0;background:#00000073;opacity:0;transition:opacity .18s}.sheet-panel{position:absolute;left:0;right:0;bottom:0;max-width:560px;max-height:88vh;margin:0 auto;overflow:auto;padding:10px 16px max(16px,env(safe-area-inset-bottom));background:var(--card);border-radius:20px 20px 0 0;box-shadow:0 -6px 24px #00000038;transform:translateY(100%);transition:transform .22s ease}.sheet.open .sheet-backdrop{opacity:1}.sheet.open .sheet-panel{transform:none}
-.sheet-handle{width:38px;height:4px;margin:0 auto 12px;border-radius:2px;background:var(--line)}.sheet-panel h2{font-size:17px}.sheet-app{margin:2px 0 6px;font-size:13px;color:var(--muted);overflow-wrap:anywhere}.sheet-option{display:flex;align-items:center;gap:12px;width:100%;margin-top:8px;padding:10px 12px;text-align:left;border-radius:12px}.sheet-option[aria-checked="true"]{border-color:var(--blue);background:var(--bluebg)}.sheet-option .text{display:flex;flex:1;flex-direction:column;gap:2px}.sheet-option .title{font-weight:600}.sheet-option .desc{font-size:12px;color:var(--muted)}.sheet-option .badge{margin-left:6px;font-weight:400}.badge.rec{color:var(--green);background:var(--greenbg)}
+.sheet-handle{width:38px;height:4px;margin:0 auto 12px;border-radius:2px;background:var(--line)}.sheet-panel h2{font-size:17px}.sheet-app{margin:2px 0 6px;font-size:13px;color:var(--muted);overflow-wrap:anywhere}.sheet-option{display:flex;align-items:center;gap:12px;width:100%;margin-top:8px;padding:10px 12px;text-align:left;border-radius:12px}.sheet-option[aria-checked="true"]{border-color:var(--blue);background:var(--bluebg)}.sheet-option .text{display:flex;flex:1;flex-direction:column;gap:2px}.sheet-option .title{font-weight:600}.sheet-option .desc{font-size:12px;color:var(--muted)}.sheet-option .badge{margin-left:6px;font-weight:400}
 .radio{display:grid;flex:none;place-items:center;width:20px;height:20px;border:2px solid var(--line);border-radius:50%;color:#fff;font-size:12px}.sheet-option[aria-checked="true"] .radio{border-color:var(--blue);background:var(--blue)}.sheet-cancel{width:100%;margin-top:12px}@media(prefers-reduced-motion:reduce){.sheet-backdrop,.sheet-panel{transition:none}}
 .badge.warn{margin-top:4px;color:#8a5a00;background:#fff1cc}@media(prefers-color-scheme:dark){.badge.warn{color:#ffd479;background:#3b3218}}.sub{display:block;margin-top:4px;font-size:12px;color:var(--red)}.note{display:block;margin-top:3px;font-size:12px;color:var(--muted)}.empty{text-align:center;padding:20px 5px;color:var(--muted)}details{margin-top:12px}pre{max-height:220px;overflow:auto;padding:10px;border-radius:9px;background:var(--bg);color:var(--muted);white-space:pre-wrap;overflow-wrap:anywhere}.tip{margin-top:10px;font-size:13px;color:var(--muted)}code{font-family:ui-monospace,SFMono-Regular,monospace}
 .config-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-top:13px}.config-item{display:flex;flex-direction:column;gap:4px;padding:11px 12px;border:1px solid var(--line);border-radius:12px}.config-item .check{color:var(--fg)}.config-item select,.config-item input[type=number]{width:100%;min-height:38px}.config-actions{display:flex;align-items:center;gap:10px;margin-top:12px}.config-note{font-size:13px;color:var(--muted)}
+.badge.outdated{background:var(--redbg);color:var(--red)}
+.scope{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.scope select,.scope input{width:100%;min-width:0;box-sizing:border-box}
+.scope button{flex:1}
+#identity{margin:10px 0;padding:10px 12px;border-radius:10px;font-size:13px}
+#identity[hidden],.scope[hidden],.scope input[hidden]{display:none}
 </style>
 </head>
 <body>
@@ -30,14 +36,15 @@ tr.has-mode td{border-bottom:0;padding-bottom:3px}tr.mode-row td{padding-top:0}.
 <section class="header" aria-labelledby="title"><div class="logo" aria-hidden="true">米</div><div><h1 id="title">MiPush Spoof Next</h1><div class="muted">按应用管理 MiPush 机型伪装</div></div></section>
 <section class="card">
 <h2>应用列表</h2>
-<p class="muted">已注册小米推送接收器的应用可自动启用。仅检测到 SDK 标记时显示“待确认”，点“启用”后生效。扫描保留手动设置。</p>
+<p class="muted">扫描只列出候选应用。默认保留原始环境，授权仅对当前安装版本生效。</p>
+<div id="identity" class="unsupported" role="status" hidden></div>
 <div class="toolbar"><button id="scan" class="primary" type="button">扫描已安装应用</button><button id="refresh" type="button">刷新状态</button><label class="check"><input id="apply" type="checkbox"> 修改后立即停止应用</label></div>
 <div id="status" role="status" aria-live="polite">正在连接管理器接口…</div>
 <div id="unsupported" class="card unsupported" hidden><strong>当前管理器没有提供 WebUI root 接口</strong><p>请使用模块 Action 按钮，或执行：</p><pre>su -c '/data/adb/modules/mipush-spoof-next/bin/mipushctl scan'
 su -c '/data/adb/modules/mipush-spoof-next/bin/mipushctl app com.example.app disable --apply'</pre></div>
 <label class="muted" for="filter">筛选包名</label><input id="filter" type="search" placeholder="例如 com.sankuai.meituan" autocomplete="off">
 <div id="table"><div class="empty">尚未读取应用状态，请点击扫描或刷新。</div></div>
-<p class="tip">伪装模式只作用于已启用的应用；点按应用下方的“伪装模式”可查看每种模式的说明。</p>
+<p class="tip">“恢复原始”会撤销本模块对该应用的授权并立即停止它。重新打开后生效，其他模块的设置仍可能影响设备属性。</p>
 <details><summary>最近一次扫描输出</summary><pre id="output">暂无</pre></details>
 </section>
 <section class="card"><h2>默认配置</h2><p class="muted">这里修改未单独覆盖应用的全局伪装和扫描设置。保存后重启目标应用才会生效。</p>
@@ -52,9 +59,15 @@ su -c '/data/adb/modules/mipush-spoof-next/bin/mipushctl app com.example.app dis
 <label class="config-item"><span>日志级别</span><select id="log_level"><option value="0">0 · 仅错误</option><option value="1">1 · 常规（推荐）</option><option value="2">2 · 调试</option></select></label>
 </div><div class="config-actions"><button id="save-config" class="primary" type="button">保存默认配置</button><button id="reset-config" type="button">恢复稳妥默认</button><span id="config-note" class="config-note"></span></div>
 </section>
-<section class="card"><h2>手动添加应用</h2><p class="muted">自动扫描漏报时，输入完整包名并设为始终启用。</p><form id="add" class="form"><input id="pkg" inputmode="text" placeholder="com.example.app" autocomplete="off" required><button class="primary" type="submit">添加并启用</button></form><div class="tip">规则修改只对新启动的进程生效；勾选上方选项可自动强停。</div></section>
+<section class="card"><h2>手动添加应用</h2><form id="add" class="form"><input id="pkg" inputmode="text" placeholder="com.example.app" autocomplete="off" required><button class="primary" type="submit">选择授权范围</button></form><div class="tip">规则修改对新启动的进程生效。</div></section>
 </main>
-<div id="sheet" class="sheet" hidden><div class="sheet-backdrop" data-close></div><section class="sheet-panel" role="dialog" aria-modal="true" aria-labelledby="sheet-title"><div class="sheet-handle" aria-hidden="true"></div><h2 id="sheet-title">伪装模式</h2><div id="sheet-app" class="sheet-app"></div><div id="sheet-options" role="radiogroup" aria-labelledby="sheet-title"></div><button type="button" class="sheet-cancel" data-close>取消</button></section></div>
+<div id="sheet" class="sheet" hidden><div class="sheet-backdrop" data-close></div><section class="sheet-panel" role="dialog" aria-modal="true" aria-labelledby="sheet-title"><div class="sheet-handle" aria-hidden="true"></div><h2 id="sheet-title">伪装模式</h2><div id="sheet-app" class="sheet-app"></div><div id="sheet-options" role="radiogroup" aria-labelledby="sheet-title"></div><form id="scope" class="scope" hidden>
+<label for="scope-kind">授权范围</label>
+<select id="scope-kind"><option value="main">仅主进程（进程名与包名一致）</option><option value="process">仅指定子进程</option><option value="enable">整个应用及所有子进程</option></select>
+<input id="suffix" placeholder="子进程后缀，例如 :push" aria-label="子进程后缀" maxlength="190" autocomplete="off" hidden>
+<div class="muted" id="scope-note"></div>
+<button class="primary" type="submit">授权当前版本</button></form>
+<button type="button" class="sheet-cancel" data-close>取消</button></section></div>
 <script type="module">
 const CONTROL="/data/adb/modules/mipush-spoof-next/bin/mipushctl";
 const PACKAGE_RE=/^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -78,13 +91,19 @@ const MODES=[
   ["inherit","跟随全局","使用 options.conf 的全局开关"],
   ["full","完整伪装","同时修改系统属性和 Build 字段"],
   ["properties","仅系统属性","只挂钩 SystemProperties，不改 Build"],
-  ["build","仅 Build","不装 JNI hook，模块随后卸载；加固应用首选"],
+  ["build","仅 Build","修改整个授权进程的品牌和制造商，可能影响登录或业务功能"],
   ["observe","仅观察","挂钩但不改值，只记录读取的属性名，用于诊断"],
-  ["excluded","排除注入","不对这个应用做任何修改"]];
+  ["excluded","原始环境（推荐）","排除本模块的全部修改和观察，保留授权范围"]];
 const PACKERS={jiagu:"360 加固",legu:"腾讯乐固",bangcle:"梆梆加固",ijiami:"爱加密",baidu:"百度加固"};
 const GLOBAL_NAMES={full:"完整伪装",properties:"仅系统属性",build:"仅 Build",observe:"仅观察",none:"不注入"};
 let globalMode="",sheetPackage="";
-function label(state){return({"auto-enabled":"自动 · 已启用","auto-inactive":"自动 · 未命中",pending:"待确认",enabled:"始终启用",disabled:"始终禁用",custom:"自定义进程规则",protected:"受保护"})[state]||state}
+function label(state){
+  return ({inactive:"原始环境",pending:"待确认",enabled:"已授权",disabled:"持续禁用",
+    custom:"进程授权",protected:"永久保护",outdated:"需重新确认"})[state]||state;
+}
+function scopeName(scope){
+  return ({all:"整个应用",main:"仅主进程",multiple:"多条进程规则"})[scope]||scope;
+}
 function knownMode(mode){return MODES.some((item)=>item[0]===mode)}
 // mipushctl inherit-mode prints full, properties, build, observe or none, optionally with "+observe".
 function inheritSummary(){const part=globalMode.split("+"),name=GLOBAL_NAMES[part[0]];return name?name+(part[1]==="observe"?"，含观察":""):""}
@@ -93,10 +112,23 @@ function rowModeLabel(mode){
   if(mode==="inherit"){const summary=inheritSummary();return summary?"跟随全局 · "+summary:"跟随全局"}
   return knownMode(mode)?modeLabel(mode):"无效："+mode;
 }
-// mipushctl apps: state, package, package mode, detected packer, package:process mode count.
-function parse(text){return text.split(/\r?\n/).filter(Boolean).map((line)=>{const field=line.split("\t");if(field.length<2||!field[0])return null;const pkg=field[1].trim();return validPackage(pkg)?{state:field[0],package:pkg,mode:(field[2]||"inherit").trim(),hardening:(field[3]||"none").trim(),processModes:Number(field[4])||0,label:""}:null}).filter(Boolean).sort((a,b)=>a.package.localeCompare(b.package))}
+function parse(text){
+  return text.split(/\r?\n/).filter(Boolean).map((line)=>{
+    const [state,pkg,mode,hardening,count,scope,version,verification]=line.split("\t");
+    if(!state||!pkg||!validPackage(pkg))return null;
+    return {state,package:pkg,mode:mode||"inherit",hardening:hardening||"none",
+      processModes:Number(count)||0,scope,version,verified:verification==="verified",label:""};
+  }).filter(Boolean).sort((a,b)=>a.package.localeCompare(b.package));
+}
 function parseConfig(text){const values={};text.split(/\r?\n/).filter(Boolean).forEach((line)=>{const index=line.indexOf("=");if(index>0)values[line.slice(0,index)]=line.slice(index+1)});return values}
 function setConfigControls(values){
+  const differences=[];
+  if(values.vendor_manufacturer)differences.push("制造商 "+values.vendor_manufacturer);
+  if(values.vendor_brand)differences.push("品牌 "+values.vendor_brand);
+  const identity=byId("identity");
+  identity.hidden=!differences.length;
+  identity.textContent="系统属性与 vendor 分区记录不同，可能受其他模块影响。"+differences.join("，");
+
   CONFIG_KEYS.forEach((key)=>{const control=byId(key);if(!control)return;if(control.type==="checkbox")control.checked=values[key]==="true";else control.value=values[key]||""});
   configProfile=values.profile||"";
   const profile=byId("profile");
@@ -110,21 +142,46 @@ function modeControl(row){
   return "<tr class=\"mode-row\"><td colspan=\"3\"><div class=\"mode\"><span>伪装模式</span><button type=\"button\" class=\"mode-button"+(knownMode(row.mode)?"":" invalid")+
     "\" data-mode-pkg=\""+esc(row.package)+"\" aria-haspopup=\"dialog\">"+esc(rowModeLabel(row.mode))+"<span class=\"chev\" aria-hidden=\"true\">›</span></button>"+overrides+"</div></td></tr>";
 }
+function showSheet(title,pkg){
+  sheetPackage=pkg;
+  byId("sheet-title").textContent=title;
+  const sheet=byId("sheet");
+  sheet.hidden=false;
+  document.body.style.overflow="hidden";
+  void sheet.offsetWidth;
+  sheet.classList.add("open");
+}
+function openScope(pkg){
+  if(busy||!validPackage(pkg))return;
+  const row=rows.find((item)=>item.package===pkg);
+  if(row?.state==="protected")return;
+  byId("sheet-options").hidden=true;
+  byId("scope").hidden=false;
+  byId("sheet-app").textContent=pkg;
+  const scope=row?.scope||"";
+  const named=scope.startsWith(":");
+  byId("scope-kind").value=named?"process":scope==="all"?"enable":"main";
+  byId("suffix").value=named?scope:"";
+  byId("suffix").hidden=!named;
+  const mode=rowModeLabel(row?.mode||"inherit");
+  byId("scope-note").textContent="当前模式为“"+mode+"”。授权将替换此包已有的范围和禁用规则。Build 修改会影响所选进程中的全部代码。";
+  showSheet("选择授权范围",pkg);
+  byId("scope-kind").focus();
+}
 function openSheet(pkg){
   const row=rows.find((item)=>item.package===pkg);
   if(busy||!row)return;
-  sheetPackage=pkg;
+  byId("scope").hidden=true;
+  byId("sheet-options").hidden=false;
   byId("sheet-app").textContent=row.label?row.label+" · "+pkg:pkg;
   byId("sheet-options").innerHTML=MODES.map((item)=>{
     const checked=item[0]===row.mode,summary=item[0]==="inherit"?inheritSummary():"";
-    const recommended=item[0]==="build"&&PACKERS[row.hardening]?"<span class=\"badge rec\">推荐</span>":"";
-    const name=item[1]+(summary?"（当前："+summary+"）":"")+(recommended?"，推荐":"")+"："+item[2];
+    const name=item[1]+(summary?"（当前："+summary+"）":"")+"，"+item[2];
     return "<button type=\"button\" class=\"sheet-option\" role=\"radio\" aria-checked=\""+checked+"\" aria-label=\""+esc(name)+"\" data-mode=\""+item[0]+"\"><span class=\"radio\" aria-hidden=\"true\">"+(checked?"✓":"")+
-      "</span><span class=\"text\"><span class=\"title\">"+esc(item[1])+(summary?"（当前："+esc(summary)+"）":"")+recommended+"</span><span class=\"desc\">"+esc(item[2])+"</span></span></button>";
+      "</span><span class=\"text\"><span class=\"title\">"+esc(item[1])+(summary?"（当前："+esc(summary)+"）":"")+"</span><span class=\"desc\">"+esc(item[2])+"</span></span></button>";
   }).join("");
+  showSheet("伪装模式",pkg);
   const sheet=byId("sheet");
-  sheet.hidden=false;document.body.style.overflow="hidden";
-  void sheet.offsetWidth;sheet.classList.add("open");
   (sheet.querySelector("[aria-checked=\"true\"]")||sheet.querySelector(".sheet-option")).focus();
 }
 function closeSheet(){
@@ -149,19 +206,28 @@ function render(){
   const query=byId("filter").value.trim().toLowerCase(),visible=rows.filter((row)=>row.package.toLowerCase().indexOf(query)>=0||row.label.toLowerCase().indexOf(query)>=0);
   if(!visible.length){byId("table").innerHTML='<div class="empty">没有匹配的应用。请先扫描，或手动添加包名。</div>';return}
   const body=visible.map((row)=>{
-    const buttons=row.state==="protected"?"<span class=\"muted\">不可修改</span>":
-      "<button type=\"button\" data-pkg=\""+esc(row.package)+"\" data-state=\"auto\">自动</button>"+
-      "<button type=\"button\" data-pkg=\""+esc(row.package)+"\" data-state=\"enabled\">启用</button>"+
-      "<button type=\"button\" class=\"danger\" data-pkg=\""+esc(row.package)+"\" data-state=\"disabled\">禁用</button>";
-    const name=row.label?"<span class=\"app-name\">"+esc(row.label)+"</span>":"";
-    const selected=row.state==="enabled"||row.state==="auto-enabled"||row.state==="custom";
+    const selected=row.state==="enabled"||row.state==="custom";
     const globalOff=row.mode==="inherit"&&globalMode==="none";
     const blocked=row.mode==="excluded"||!knownMode(row.mode)||globalOff;
+    const canVerify=selected&&!row.verified&&row.scope!=="multiple"&&!blocked;
+    function action(state,title){
+      return '<button type="button" data-pkg="'+esc(row.package)+'" data-state="'+state+'">'+title+'</button>';
+    }
+    const buttons=row.state==="protected"?"<span class=\"muted\">不可修改</span>":
+      action("scope",selected?"更改范围":"授权")+
+      (canVerify?action("verify","标记兼容"):"")+
+      (row.state==="disabled"?action("auto","解除禁用"):selected||row.state==="outdated"?action("restore","恢复原始"):action("disable","持续禁用"));
+    const name=row.label?"<span class=\"app-name\">"+esc(row.label)+"</span>":"";
+    const details=[];
+    if(row.scope)details.push(scopeName(row.scope));
+    if(row.version&&row.version!=="-")details.push("版本码 "+row.version);
+    if(row.verified)details.push("此版本已标记兼容");
+    if(row.state==="outdated")details.push("旧授权已暂停");
+    const note=details.length?'<span class="note">'+esc(details.join(" · "))+'</span>':"";
     const excludedNote=selected&&blocked?"<span class=\"sub\">"+(globalOff?"全局开关均已关闭，不注入":"模式排除，不注入")+"</span>":"";
-    const packer=PACKERS[row.hardening]?"<br><span class=\"badge warn\">"+esc(PACKERS[row.hardening])+"</span>"+
-      (selected&&!blocked&&row.mode!=="build"?"<span class=\"note\">启动闪退时选“仅 Build”</span>":""):"";
+    const packer=PACKERS[row.hardening]?'<br><span class="badge warn">'+esc(PACKERS[row.hardening])+'</span>':"";
     const mode=modeControl(row);
-    return "<tr"+(mode?" class=\"has-mode\"":"")+"><td><span class=\"badge "+esc(row.state)+"\">"+esc(label(row.state))+"</span>"+excludedNote+"</td><td class=\"pkg\">"+name+esc(row.package)+packer+"</td><td><div class=\"actions\">"+buttons+"</div></td></tr>"+mode;
+    return "<tr"+(mode?" class=\"has-mode\"":"")+"><td><span class=\"badge "+esc(row.state)+"\">"+esc(label(row.state))+"</span>"+excludedNote+"</td><td class=\"pkg\">"+name+esc(row.package)+note+packer+"</td><td><div class=\"actions\">"+buttons+"</div></td></tr>"+mode;
   }).join("");
   byId("table").innerHTML="<table><thead><tr><th>状态</th><th>包名</th><th>操作</th></tr></thead><tbody>"+body+"</tbody></table>";
 }
@@ -172,19 +238,28 @@ async function load(){
 }
 async function scan(){
   if(busy)return;busy=true;byId("scan").disabled=true;message("正在扫描，较大的 APK 可能需要一点时间…");
-  try{output.textContent=await run(CONTROL+" scan")||"扫描完成。";await load();message("扫描完成，发现 "+rows.length+" 个候选应用","ok")}
+  try{output.textContent=await run(CONTROL+" scan")||"扫描完成。";await load();message("扫描完成，列表共 "+rows.length+" 个应用","ok")}
   catch(error){message(error.message,"error")}finally{busy=false;byId("scan").disabled=false}
 }
 async function changeState(pkg,state){
+  if(state==="scope"){openScope(pkg);return}
   if(busy)return;busy=true;message("正在设置 "+pkg+"…");
   try{
-    const apply=byId("apply").checked?" --apply":"";
-    output.textContent=await run(CONTROL+" app "+quote(pkg)+" "+state+apply)||output.textContent;
+    if(state==="verify"){
+      output.textContent=await run(CONTROL+" verify "+quote(pkg));
+    }else{
+      const restore=state==="restore";
+      const apply=restore||byId("apply").checked?" --apply":"";
+      output.textContent=await run(CONTROL+" app "+quote(pkg)+" "+quote(restore?"disable":state)+apply);
+    }
     await load();
     const updated=rows.find((row)=>row.package===pkg);
-    if(toastFn)toastFn(pkg+"："+label(updated?updated.state:"auto-inactive"));
+    if(toastFn)toastFn(pkg+"："+label(updated?updated.state:"inactive"));
   }
-  catch(error){message(error.message,"error")}finally{busy=false}
+  catch(error){
+    try{await load()}catch(_ignored){}
+    message(error.message,"error");
+  }finally{busy=false}
 }
 async function changeMode(pkg,mode){
   if(busy||!knownMode(mode)){render();return}busy=true;message("正在设置 "+pkg+" 的模式…");
@@ -197,14 +272,14 @@ async function saveConfig(){
     for(const key of CONFIG_KEYS){const control=byId(key),value=control.type==="checkbox"?(control.checked?"true":"false"):control.value.trim();await run(CONTROL+" option "+key+" "+quote(value))}
     const selected=byId("profile").value;
     if(selected&&selected!==configProfile){await run(CONTROL+" profile "+quote(selected));configProfile=selected}
-    byId("config-note").textContent="已保存；请重启目标应用使伪装设置生效。";message("默认配置已保存","ok");await loadConfig()
+    byId("config-note").textContent="已保存；请重启目标应用使伪装设置生效。";await load();message("默认配置已保存","ok")
   }catch(error){byId("config-note").textContent=error.message;message(error.message,"error")}
   finally{busy=false;button.disabled=false}
 }
 async function resetConfig(){
   if(busy||!window.confirm("恢复 MIUI 14 稳妥默认？手动规则和自动候选不会改变。"))return;
   busy=true;const button=byId("reset-config");button.disabled=true;byId("config-note").textContent="正在恢复…";
-  try{await run(CONTROL+" reset-config");await loadConfig();byId("config-note").textContent="已恢复；请重启目标应用使设置生效。";message("已恢复稳妥默认","ok")}
+  try{await run(CONTROL+" reset-config");await load();byId("config-note").textContent="已恢复；请重启目标应用使设置生效。";message("已恢复稳妥默认","ok")}
   catch(error){byId("config-note").textContent=error.message;message(error.message,"error")}
   finally{busy=false;button.disabled=false}
 }
@@ -222,7 +297,33 @@ byId("table").addEventListener("click",(event)=>{
   const modeButton=event.target.closest("button[data-mode-pkg]");if(modeButton){openSheet(modeButton.dataset.modePkg);return}
   const button=event.target.closest("button[data-pkg]");if(button)changeState(button.dataset.pkg,button.dataset.state);
 });
-byId("add").addEventListener("submit",(event)=>{event.preventDefault();const pkg=byId("pkg").value.trim();if(!validPackage(pkg)){message("请输入有效的 Android 包名，例如 com.example.app","error");return}changeState(pkg,"enabled");byId("pkg").value=""});
+byId("add").addEventListener("submit",(event)=>{
+  event.preventDefault();
+  const pkg=byId("pkg").value.trim();
+  if(!validPackage(pkg)){message("请输入有效的 Android 包名","error");return}
+  if(rows.some((row)=>row.package===pkg&&row.state==="protected")){
+    message("此应用受永久保护","error");return;
+  }
+  openScope(pkg);
+});
+byId("scope-kind").addEventListener("change",()=>{
+  byId("suffix").hidden=byId("scope-kind").value!=="process";
+});
+byId("scope").addEventListener("submit",(event)=>{
+  event.preventDefault();
+  const pkg=sheetPackage;
+  let state=byId("scope-kind").value;
+  if(state==="process"){
+    const suffix=byId("suffix").value.trim().replace(/^:/,"");
+    if(!/^[A-Za-z0-9._-]+$/.test(suffix)||pkg.length+1+suffix.length>=192){
+      byId("scope-note").textContent="请输入有效的进程后缀，例如 :push";
+      return;
+    }
+    state=":"+suffix;
+  }
+  closeSheet();
+  changeState(pkg,state);
+});
 let callbackId=0;
 function bridgeExec(command){
   return new Promise((resolve,reject)=>{

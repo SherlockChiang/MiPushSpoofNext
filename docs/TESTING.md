@@ -25,13 +25,14 @@
 2. 安装模块、启用 Zygisk、重启。
 3. `mipushctl scan`，人工审核候选。
 4. 分别执行 `mipushctl app <包名> disable`、`enable`、`auto`，确认 `app-status` 输出依次为
-   `disabled`、`enabled`、`auto-enabled`（已注册接收器）或 `pending`（仅有 SDK 标记），且旧包级/子进程冲突规则被清理。
+   `disabled`、`enabled`、`pending`（扫描命中）或 `inactive`（未命中）。仅扫描不得触发注入。
+   验证 `main` 和 `:push` 授权只作用于对应进程。替换 APK 后首次冷启动应出现 `version_review`。
    再通过 Action 按钮验证只执行扫描、追加新候选，并且不会等待音量键输入。
-5. 在 KernelSU/APatch 管理器打开 WebUI：点击扫描、筛选包名、切换自动/启用/禁用、手动
+5. 在 KernelSU/APatch 管理器打开 WebUI：点击扫描、筛选包名、授权、标记兼容、恢复原始、手动
    添加包名，并验证“立即停止应用”复选框；关闭 WebUI 后重新打开，状态应保持。点按“伪装模式”
    从底部面板选择模式后，`mipushctl mode <包名>` 应输出同一模式，冷启动日志的
    `policy ... override=` 一致；取消、点遮罩或选当前模式都不应执行命令。“跟随全局”显示的等效模式
-   应与 `mipushctl inherit-mode` 一致；加固应用显示标签，选“排除注入”的已启用应用显示“模式排除，不注入”。
+   应与 `mipushctl inherit-mode` 一致；加固应用显示标签，选“原始环境”的已启用应用显示“模式排除，不注入”。
 6. 打开观察模式，清空日志并强停目标 app：
 
    ```sh
@@ -103,7 +104,7 @@ su -c 'cp /data/adb/mipush-spoof-next/package_modes.conf /data/adb/mipush-spoof-
 
 1. 基线：清空 logcat，冷启动，记录 PID、首屏和是否存活。
 2. 显式排除：`mipushctl app <包名> disable --apply`；预期只出现 `policy ... reason=explicit_deny`。
-3. 恢复选中（`mipushctl app <包名> auto`），只给 Build：`mipushctl mode <包名> build --apply`。
+3. 恢复选中（`mipushctl app <包名> main`），只给 Build：`mipushctl mode <包名> build --apply`。
    此模式不装 JNI hook，库在 specialize 后卸载，与第 2 步唯一的差别是 Build 字段写入；第 2 步存活
    而此步崩溃，说明 Build 字段是触发点。
 4. 只给属性：`mipushctl mode <包名> properties --apply`。

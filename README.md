@@ -54,7 +54,7 @@
 su -c '/data/adb/modules/mipush-spoof-next/bin/mipushctl list'
 su -c '/data/adb/modules/mipush-spoof-next/bin/mipushctl app-status com.example.app'
 
-# 整个应用：跟随自动扫描 / 始终启用 / 始终禁用
+# 整个应用的清除授权、授权和持续禁用
 su -c '/data/adb/modules/mipush-spoof-next/bin/mipushctl app com.example.app auto'
 su -c '/data/adb/modules/mipush-spoof-next/bin/mipushctl app com.example.app enable --apply'
 su -c '/data/adb/modules/mipush-spoof-next/bin/mipushctl app com.example.app disable --apply'
@@ -63,10 +63,26 @@ su -c '/data/adb/modules/mipush-spoof-next/bin/mipushctl app com.example.app dis
 `--apply` 会在规则原子保存后强停应用；省略时可稍后自行重启。若应用处于 Magisk 强制
 DenyList/卸载列表，需先将其移出，否则 Zygisk 模块不会进入该进程。
 
-扫描器通过 PackageManager 查询 `com.xiaomi.mipush.RECEIVE_MESSAGE` 和
-`com.xiaomi.mipush.MESSAGE_ARRIVED` 广播接收器。只有注册了这类接收器的应用会被新增为自动启用。
-仅发现 SDK 标记时，应用在 WebUI 中显示“待确认”，需要手动点“启用”。切回“自动”后恢复待确认状态。
-升级后执行一次扫描可重新判断旧的自动名单。手动设置优先。
+**扫描只发现候选，默认保留原始环境。** 已注册小米推送接收器和仅含 SDK 标记的应用都需要手动授权。
+升级后，旧自动名单立即失去授权作用。旧手动允许项保留在列表里，缺少安装记录时显示“需重新确认”。
+禁用项继续生效。Keeta 等受保护应用无法授权。
+
+WebUI 中先选择模式，再点“授权”。授权范围默认选中仅主进程，也可指定一个冒号子进程或整个应用。
+这些操作会替换该包原有的手动范围。每次启动前检查授权时记录的基础 APK，文件被替换或不可读时暂停授权。
+应用更新后请复查模式和范围，再重新授权。“标记兼容”用于记录自己测试过的应用版本。
+“恢复原始”会撤销整包授权并立即强停，请手动重新打开应用。保留的模式设置仅在再次授权后生效。
+
+```sh
+# 设置模式后，仅授权包名对应的主进程
+mipushctl mode com.example.app build
+mipushctl app com.example.app main
+# 将范围改为仅 :push 子进程
+mipushctl app com.example.app :push
+# 记录已实测兼容的版本
+mipushctl verify com.example.app
+# 立即停止并持续禁用
+mipushctl app com.example.app disable --apply
+```
 
 扫描器默认检查系统与第三方包（受保护核心包除外）的 PackageManager 标记、所有 split APK 的
 manifest/resources、dex、native library 字符串，并运行 ART `dexlist`（可用时）。只有完整限定的
@@ -90,14 +106,13 @@ su -c '/data/adb/modules/mipush-spoof-next/bin/mipushctl auto com.example.app:ca
 ```
 
 整包 `app` 命令会清理该包已有的包级和子进程手工规则，再写入唯一的新状态，避免 allow 与
-deny 同时残留。`auto` 删除手工覆盖，恢复扫描器的选择。
+deny 同时残留。`auto` 清除手工授权和禁用，回到默认未授权状态。
 
-WebUI 页面会显示自动命中、始终启用、始终禁用、自定义进程规则和受保护状态；支持包名
-筛选、手动添加漏扫包，以及“修改后立即停止应用”。每个应用下方还有“伪装模式”按钮，
-点按后从底部弹出各模式及说明，对应 `mipushctl mode` 的包级模式；“跟随全局”会直接显示按当前
-options.conf 等效的模式（默认配置下为“完整伪装”）；扫描识别出的加固应用会带“360 加固”等标签，被模式排除的
-已启用应用会标注“模式排除，不注入”，`包名:进程` 级模式仍需用 CLI 管理。WebUI 只调用模块自带的 root CLI，
-不会把配置或日志上传到网络；Magisk 用户可使用同一 CLI 和 Action 入口。
+WebUI 支持筛选包名、添加漏扫包和修改伪装模式。授权范围与伪装模式独立。
+“跟随全局”使用当前 options.conf 的开关，出厂配置下为完整伪装。仅 Build 仍会改变授权进程中所有代码
+看到的身份，可能影响登录和业务功能。仅观察会安装属性读取钩子。原始环境模式排除本模块的全部修改和观察。
+当 vendor 分区文件中的品牌或制造商与对应的运行值不一致时，WebUI 显示差异，具体来源需要查阅启动日志。
+所有状态和测试记录均保存在本机。
 
 ## 更新
 
@@ -114,7 +129,7 @@ Release 附件尚未就绪时误报更新。该格式与 Magisk 官方模块更�
 配置保存在 `/data/adb/mipush-spoof-next`，权限为 `0700/0600`：
 
 - `packages.txt`：手工规则，升级保留。
-- `packages.auto.txt` 由扫描器生成，普通包名为自动规则，`#review 包名` 为待确认项。
+- `packages.auto.txt` 由扫描器生成，仅保存候选。新记录使用 `#review 包名`。
 - `package_modes.conf`：可选的包级能力模式，升级保留。
 - `options.conf`：功能和日志开关。
 - `profile.properties`：当前 profile 快照。
@@ -126,7 +141,7 @@ profile；该操作保留手动规则和自动扫描候选。
 
 规则 `com.example.app` 匹配从 app data dir 识别出的该包全部进程（包括自定义名称和常见的
 `com.example.app:*` 子进程），但不会误匹配 `com.example.application`。包含冒号的规则只精确
-匹配一个进程。以 `!` 开头的 deny 规则优先于手工和自动 allow。
+匹配一个进程。以 `!` 开头的 deny 规则优先于允许规则。请通过 WebUI 或 CLI 生成带安装记录的授权。
 
 系统核心 UID、`system_server`、Android 核心包、GMS/Vending、XMSF、历史上游标记为不兼容的
 微信/旧 MiPush Manager、Keeta（`com.sankuai.sailor.afooddelivery`）以及常见 root/模块管理器
@@ -151,9 +166,7 @@ su -c '/data/adb/modules/mipush-spoof-next/bin/mipushctl inherit-mode'
 `policy package=... mode=excluded reason=explicit_deny source=manual`，可直接判断该进程是否被注入。
 
 使用 360 加固、腾讯乐固等商用壳的应用可能因反篡改初始化在注入后被直接杀死（无 Java 崩溃栈）。
-扫描器会在输出和 `logs/scan.log` 中标注 `hardening=jiagu` 等，仅作提示。遇到启动闪退时先试
-`mipushctl mode <包名> build --apply`（不装 JNI hook）；仍闪退再
-`mipushctl app <包名> disable --apply` 止血，并按 [测试清单](docs/TESTING.md) 的 A/B 步骤定位。
+扫描器标注加固信息。若出现异常，可执行 `mipushctl app <包名> disable --apply` 恢复原始环境。
 
 ## Profile 与观察模式
 

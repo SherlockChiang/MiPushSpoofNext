@@ -21,9 +21,8 @@ Zygisk 会调用 server specialization 回调，但模块立即请求卸载，�
 Action 入口立即打印进度并调用追加扫描，不读取输入设备事件；扫描范围遵循当前 options.conf，必要时可由 CLI 显式请求全量扫描。扫描器先检查包元数据，再遍历每个 split APK
 的 manifest/resources、dex 与 native library。`--append` 保留范围外仍安装的候选，清理已卸载和已确认未命中的包。
 单个 APK 检查失败时保留原有候选状态。`scan_deep=false` 时跳过 resources 与 native library。
-自动启用依据是包管理器返回的 MiPush 接收器，兼容路径检查该包的 Receiver Resolver Table。
-仅含 SDK 标记的应用以 `#review 包名` 注释和自动规则一起原子发布。Native 忽略注释，
-CLI 和 WebUI 从中读取待确认项。旧的自动允许项重新扫描后仅有 SDK 标记时也转为待确认。
+包管理器返回的 MiPush 接收器与 SDK 标记均用于发现候选。扫描器将所有候选写成
+`#review 包名` 注释并原子发布。Native 忽略旧版自动允许项。旧手动禁用与内置保护继续生效。
 
 ## 目标选择与包级模式
 
@@ -32,8 +31,11 @@ CLI 和 WebUI 从中读取待确认项。旧的自动允许项重新扫描后仅
 1. 内置 deny（系统 UID、核心包、XMSF、GMS、root/模块管理器等）→ `built_in_deny`。
 2. `packages.txt` 或 `packages.auto.txt` 中任一 `!` 规则命中 → `explicit_deny`，`source` 标明
    来自 manual 还是 auto。扫描器每次重写 `packages.auto.txt` 也不会让人工排除失效。
-3. 两个规则文件都没有 allow 命中 → `no_matching_allow`；否则记为 `manual_allow`（优先）或
-   `auto_allow`。
+3. 只有 `packages.txt` 的授权能选中目标。包名、`=包名`、`包名:后缀` 分别表示整包、主进程、
+   指定子进程。包名必须与数据目录一致。CLI 在同一行写入 `#apk 版本码 inode:mtime:大小 路径`，
+   用户标记兼容时追加 `verified`。companion 启动时只对匹配的手动授权检查基础 APK 文件元数据。
+   缺少记录、不可读取或文件发生变化时返回 `version_review`。有效授权返回 `manual_allow`。
+   这种检查针对常规 APK 替换，无法识别只更新 split APK 或旧基础 APK 仍可访问的情况。
 4. `package_modes.conf` 决定被选中进程获得哪些能力。它不会单独选中任何包。
 
 | 模式 | flags | 说明 |
@@ -54,7 +56,7 @@ companion 以 `options.conf` 的 `log_level` 输出决策：命中过规则的�
 
 ```text
 policy package=com.qidian.QDReader process=com.qidian.QDReader uid=10234 mode=excluded override=inherit reason=explicit_deny source=manual flags=0x0
-policy package=com.tencent.mobileqq process=com.tencent.mobileqq uid=10187 mode=full override=full reason=auto_allow source=auto flags=0x3
+policy package=com.tencent.mobileqq process=com.tencent.mobileqq uid=10187 mode=full override=full reason=manual_allow source=manual flags=0x3
 ```
 
 `mode` 是最终生效能力，`override` 是 `package_modes.conf` 中的原值。

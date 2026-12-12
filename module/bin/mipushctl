@@ -29,6 +29,7 @@ MANUAL="$STATE/packages.txt"
 AUTO="$STATE/packages.auto.txt"
 MODES="$STATE/package_modes.conf"
 OPTIONS="$STATE/options.conf"
+BLACKLIST="$MODDIR/defaults/blacklist.conf"
 TEMP=
 umask 077
 
@@ -82,13 +83,14 @@ ensure_state() {
 
 usage() {
   echo "Usage: mipushctl <scan [--append] [--full]|config|option|list|apps|app|app-status|mode|enable|disable|auto|state|profile|observe|status> [value]"
-  echo "  scan                  Detect MiPush markers; --full scans all APK content"
+  echo "  scan                  Detect MiPush apps and turn on those with a MiPush receiver;"
+  echo "                        --full scans all APK content"
   echo "  config                Print editable global options and active profile"
   echo "  option <key> <value> Set one validated global option"
-  echo "  reset-config          Restore shipped options and the MIUI 14 profile"
+  echo "  reset-config          Restore shipped options (Build only) and the MIUI 14 profile"
   echo "  list                  Show friendly manual and automatic app states"
   echo "  apps                  Print tab-separated app states and modes for WebUI clients"
-  echo "  app <pkg> <state>     Select enable (all), main, :suffix, disable or auto (clear)"
+  echo "  app <pkg> <state>     Select enable (all), main, :suffix, disable or auto (default)"
   echo "  verify <pkg>          Record a successful compatibility test for the approved version"
   echo "  app-status <pkg>      Show an app's effective selection state"
   echo "  mode <rule> [mode]    Show or set what a selected app receives:"
@@ -97,7 +99,8 @@ usage() {
   echo "  enable <rule>         Set one exact manual allow rule"
   echo "  disable <rule>        Set one exact manual deny rule"
   echo "  auto <rule>           Clear that exact manual rule"
-  echo "  state <rule>          Print enabled, disabled, outdated, pending, protected or inactive"
+  echo "  state <rule>          Print default, enabled, disabled, outdated, pending, blacklisted,"
+  echo "                        protected or inactive"
   echo "  add|deny|remove       Legacy aliases for enable|disable|auto"
   echo "  profile [name]        List profiles or activate one"
   echo "  observe <on|off>      Toggle property-key observation"
@@ -135,10 +138,35 @@ protected_package() {
   case "$1" in
     android|system_server|com.android.*|com.google.android.gms|\
     com.xiaomi.xmsf|com.topjohnwu.magisk|me.weishu.kernelsu|com.rifsxd.ksunext|\
-    me.bmax.apatch|org.lsposed.manager|com.tencent.mm|top.trumeet.mipush|\
-    com.sankuai.sailor.afooddelivery) return 0 ;;
+    me.bmax.apatch|org.lsposed.manager|com.tencent.mm|top.trumeet.mipush) return 0 ;;
     *) return 1 ;;
   esac
+}
+
+# Like the native companion, treat an unreadable list as covering everything.
+blacklisted_package() {
+  [ -r "$BLACKLIST" ] || return 0
+  awk -v pkg="$1" '
+    { sub(/#.*/, ""); gsub(/^[[:space:]]+|[[:space:]]+$/, "") }
+    $0 == pkg { found=1; exit }
+    END { exit !found }
+  ' "$BLACKLIST"
+}
+
+require_manageable() {
+  if protected_package "$1"; then
+    echo "$1 is protected and cannot be enabled or managed." >&2
+  elif blacklisted_package "$1"; then
+    echo "$1 is on the built-in blacklist and always stays off." >&2
+  else
+    return 0
+  fi
+  exit 2
+}
+
+# The last scan confirmed a registered MiPush receiver, so the app is on by default.
+default_enabled() {
+  awk -v pkg="$1" '$1 == pkg && $2 == "#receiver" { found=1; exit } END { exit !found }' "$AUTO"
 }
 
 valid_mode() {
@@ -186,7 +214,7 @@ inherit_mode() {
       if (value == "0" || value == "false" || value == "no" || value == "off") return 0
       return fallback
     }
-    BEGIN { props = 1; build = 1; observe = 0 }
+    BEGIN { props = 0; build = 1; observe = 0 }
     {
       line = $0
       sub(/#.*/, "", line)
@@ -328,6 +356,12 @@ selection_info() {
     echo protected
     return
   fi
+  if blacklisted_package "$package"; then
+    echo blacklisted
+    return
+  fi
+  default_on=0
+  default_enabled "$package" && default_on=1
   entries=$(awk -v pkg="$package" -v query="$query" -v exact="$2" '
     {
       key=$0
@@ -336,8 +370,10 @@ selection_info() {
       deny=sub(/^![[:space:]]*/, "", key)
       main=sub(/^=/, "", key)
       if (key != pkg && index(key, pkg ":") != 1) next
-      if (exact && key != pkg && key != query) next
-      if (exact && main && query != pkg) next
+      if (exact && ((key != pkg && key != query) || (main && query != pkg))) {
+        if (!deny) print "other"
+        next
+      }
       if (deny) {
         if (key == pkg || exact) print "deny"
         next
@@ -347,19 +383,25 @@ selection_info() {
       else print scope, "-", "-", "-"
     }
   ' "$MANUAL") || return 1
-  if [ -z "$entries" ]; then
-    if grep -Fqx -e "$package" -e "#review $package" "$AUTO" 2>/dev/null; then
-      echo pending
-    else
-      echo inactive
-    fi
-    return
-  fi
   active=0
   stale=0
+  narrowed=0
   while read -r scope code stamp apk verification; do
-    if [ "$scope" = deny ]; then echo disabled; return; fi
+    case "$scope" in
+      '') continue ;;
+      deny) echo disabled; return ;;
+      other) narrowed=1; continue ;;
+    esac
+    current=0
     if [ -f "$apk" ] && [ "$(stat -c '%i:%Y:%s' "$apk" 2>/dev/null)" = "$stamp" ]; then
+      current=1
+    elif [ "$default_on" -eq 1 ]; then
+      # The scope still applies, but the recorded version and test result do not.
+      current=1
+      code=-
+      verification=
+    fi
+    if [ "$current" -eq 1 ]; then
       active=$((active + 1))
       current_scope=$scope
       current_code=$code
@@ -372,7 +414,15 @@ selection_info() {
   done <<EOF
 $entries
 EOF
-  if [ "$active" -eq 0 ]; then
+  if [ "$active" -eq 0 ] && [ "$stale" -eq 0 ]; then
+    if [ "$default_on" -eq 1 ] && [ "$narrowed" -eq 0 ]; then
+      echo "default all -"
+    elif grep -Fqx -e "$package" -e "#review $package" "$AUTO" 2>/dev/null; then
+      echo pending
+    else
+      echo inactive
+    fi
+  elif [ "$active" -eq 0 ]; then
     [ "$stale" -eq 1 ] || old_scope=multiple
     echo "outdated $old_scope $old_code"
   elif [ "$active" -gt 1 ] || [ "$stale" -gt 0 ]; then
@@ -424,8 +474,14 @@ print_rules() {
   for pkg in $(awk '{sub(/#.*/, ""); sub(/^[[:space:]!=]+/, ""); sub(/:.*/, ""); if (NF) print $1}' "$MANUAL" | sort -u); do
     echo "  $pkg $(selection_info "$pkg" 0)"
   done
-  echo "Discovery only (no automatic grants):"
-  sed -e 's/^#review //' -e '/^[A-Za-z0-9._-]*$/!d' -e 's/^/  CANDIDATE /' "$AUTO"
+  echo "On by default (MiPush receiver found by the last scan; manual rules above win):"
+  for pkg in $(awk '$2 == "#receiver" { print $1 }' "$AUTO"); do
+    echo "  $pkg $(selection_info "$pkg" 0)"
+  done
+  echo "Found but off (blacklisted, or no MiPush receiver confirmed):"
+  for pkg in $(sed -e 's/^#review //' -e '/^[A-Za-z0-9._-]*$/!d' "$AUTO"); do
+    echo "  $pkg $(selection_info "$pkg" 0)"
+  done
   echo "Capability modes (package_modes.conf; unlisted apps inherit options.conf):"
   mode_count=0
   tab=$(printf '\t')
@@ -456,7 +512,7 @@ print_app_rows() {
   packages=$(
     {
       awk '{sub(/#.*/, ""); sub(/^[[:space:]!=]+/, ""); if (NF) print $1}' "$MANUAL"
-      sed -e 's/^#review //' -e '/^[[:space:]]*#/d' "$AUTO"
+      sed -e 's/^#review //' -e 's/ #receiver$//' -e '/^[[:space:]]*#/d' "$AUTO"
       mode_entries | cut -f1
     } | sed -e 's/^!//' -e 's/:.*//' | awk '!seen[$0]++'
   )
@@ -617,10 +673,7 @@ case "$1" in
   enable|add|disable|deny|auto|remove)
     rule=${2:-}
     valid_rule "$rule" || { echo "Invalid package/process rule: $rule" >&2; exit 2; }
-    protected_package "${rule%%:*}" && {
-      echo "${rule%%:*} is protected and cannot be managed." >&2
-      exit 2
-    }
+    require_manageable "${rule%%:*}"
     case "$1" in
       enable|add) state=enabled ;;
       disable|deny) state=disabled ;;
@@ -638,7 +691,7 @@ case "$1" in
   verify)
     package=${2:-}
     valid_package "$package" || die "Invalid package."
-    protected_package "$package" && die "Protected package."
+    require_manageable "$package"
     verify_selection "$package" || die "No current grant to mark as tested."
     echo "Compatibility recorded for $package."
     ;;
@@ -651,10 +704,7 @@ case "$1" in
     package=${2:-}
     requested=${3:-}
     valid_package "$package" || { echo "Invalid package name: $package" >&2; exit 2; }
-    protected_package "$package" && {
-      echo "$package is protected and cannot be enabled or managed." >&2
-      exit 2
-    }
+    require_manageable "$package"
     target=$package
     case "$requested" in
       main) new_state=main ;;
@@ -676,10 +726,7 @@ case "$1" in
   mode)
     rule=${2:-}
     valid_rule "$rule" || { echo "Invalid package/process rule: $rule" >&2; exit 2; }
-    protected_package "${rule%%:*}" && {
-      echo "${rule%%:*} is protected and is never injected." >&2
-      exit 2
-    }
+    require_manageable "${rule%%:*}"
     if [ -z "${3:-}" ]; then
       echo "$rule: $(mode_of "$rule")"
       exit 0

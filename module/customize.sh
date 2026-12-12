@@ -76,5 +76,6 @@ elif [ "${ZYGISK_ENABLED:-0}" != "1" ]; then
 fi
 
 ui_print "- Configuration: $STATE"
-ui_print "- Use the module action button to scan installed MiPush apps."
+ui_print "- Scan from the WebUI or the module action button; it can take several minutes."
+ui_print "- Detected MiPush apps are turned on in Build mode. If one stops opening, turn it off."
 ui_print "- Reboot after installation, then force-stop target apps."

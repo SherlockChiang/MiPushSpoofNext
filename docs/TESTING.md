@@ -23,12 +23,15 @@
 
 1. 确认 XMSF/MiPushFramework 单独可启动且获得必要权限。
 2. 安装模块、启用 Zygisk、重启。
-3. `mipushctl scan`，人工审核候选。
+3. `mipushctl scan`，确认注册了接收器的应用为 `default`，仅有 SDK 标记的应用为 `pending`，
+   黑名单应用为 `blacklisted`。冷启动后日志分别出现 `auto_allow`（`mode=build`）、无匹配规则和 `blacklisted`。
 4. 分别执行 `mipushctl app <包名> disable`、`enable`、`auto`，确认 `app-status` 输出依次为
-   `disabled`、`enabled`、`pending`（扫描命中）或 `inactive`（未命中）。仅扫描不得触发注入。
-   验证 `main` 和 `:push` 授权只作用于对应进程。替换 APK 后首次冷启动应出现 `version_review`。
+   `disabled`、`enabled`、`default`（有接收器）、`pending`（仅 SDK 标记）或 `inactive`（未命中）。
+   验证 `main` 和 `:push` 只作用于对应进程。对仅有 SDK 标记的手动开启应用，替换 APK 后首次冷启动应出现
+   `version_review`；有接收器的应用应继续沿用原范围。
    再通过 Action 按钮验证只执行扫描、追加新候选，并且不会等待音量键输入。
-5. 在 KernelSU/APatch 管理器打开 WebUI：点击扫描、筛选包名、授权、标记兼容、恢复原始、手动
+5. 在 KernelSU/APatch 管理器打开 WebUI：确认显示应用名称和扫描耗时提示，再点击扫描、按名称筛选、更改范围、
+   标记兼容、关闭、恢复默认、手动
    添加包名，并验证“立即停止应用”复选框；关闭 WebUI 后重新打开，状态应保持。点按“伪装模式”
    从底部面板选择模式后，`mipushctl mode <包名>` 应输出同一模式，冷启动日志的
    `policy ... override=` 一致；取消、点遮罩或选当前模式都不应执行命令。“跟随全局”显示的等效模式
@@ -92,6 +95,16 @@ arm64/arm32，XMSF `0.3.11-366-g40ba88c`。
   该设备上的推荐配置为 `mipushctl mode com.qidian.QDReader build`。尚未实测收到/点击推送。
 - 同轮 QQ（主进程、`:MSF`、`:qzone`）与酷安（主进程、`:xg_vip_service`）仍为 `full`，
   hooks `installed=9/10`、Build `applied=2`，进程稳定；本轮未核对它们的 XMSF 注册。
+
+2026-12-13：同一 Sony XQ-CQ72，Android 17/API 37，KernelSU `v3.3.1-36-g28db74f6` + Zygisk Next 1.5.3（880），`v0.1.3`
+发布前构建，HyperOS 4 profile，全局仅 Build。
+
+- 重启后首次扫描 40 秒，检查 103 个包，列出 23 个应用并默认开启 21 个。小红书和知乎没有注册 MiPush 接收器，
+  保持关闭。
+- 起点读书（360 加固）主进程和 `:pushcore`、美团各进程以 `mode=build reason=auto_allow` 注入，Build `applied=2`，
+  进入首页且进程存活，并持有到 XMSF `XMPushService` 的连接。
+- Keeta 3.14.500 为 `mode=excluded reason=blacklisted`，可正常使用。静态检查其 APK 没有 MiPush SDK 类或接收器。
+- WebUI 在 KernelSU 管理器中正常显示应用名称。其余默认开启的应用未逐个打开，未实测推送的接收与点击。
 
 ## 加固应用 A/B 定位
 

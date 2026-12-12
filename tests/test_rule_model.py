@@ -14,15 +14,17 @@ MODE_NAMES = ("inherit", "full", "properties", "build", "observe", "excluded")
 REASON_NAMES = (
     "built_in_deny", "no_matching_allow", "explicit_deny", "mode_excluded",
     "mode_invalid", "no_capabilities", "manual_allow", "version_review",
+    "auto_allow", "blacklisted",
 )
-DEFAULT_OPTIONS = {"spoof_properties": True, "spoof_build_fields": True,
+KEETA = "com.sankuai.sailor.afooddelivery"
+DEFAULT_OPTIONS = {"spoof_properties": False, "spoof_build_fields": True,
                    "observe_properties": False}
 
 DENIED_EXACT = {
     "android", "system_server", "com.android.vending", "com.google.android.gms",
     "com.xiaomi.xmsf", "com.topjohnwu.magisk", "me.weishu.kernelsu",
     "com.rifsxd.ksunext", "me.bmax.apatch", "org.lsposed.manager",
-    "com.tencent.mm", "top.trumeet.mipush", "com.sankuai.sailor.afooddelivery",
+    "com.tencent.mm", "top.trumeet.mipush",
 }
 DENIED_PREFIXES = ("com.android.", "com.google.android.gms:", "com.xiaomi.xmsf:")
 
@@ -53,6 +55,12 @@ def rule_match(rules, package_name, process):
             deny |= is_deny
             allow |= not is_deny
     return allow, deny
+
+
+def shipped_blacklist():
+    text = (ROOT / "module/defaults/blacklist.conf").read_text(encoding="utf-8")
+    return [line.split("#", 1)[0].strip() for line in text.splitlines()
+            if line.split("#", 1)[0].strip()]
 
 
 def evaluate(rules, package_name, process):
@@ -105,24 +113,36 @@ def flags_for_mode(mode, options):
 
 
 def resolve_policy(package_name, process, uid=10100, manual=(), auto=(), modes=(),
-                   options=None):
+                   options=None, stale=False, blacklist=None):
     """Returns (target, reason, source, flags) in the order resolve_policy() applies."""
     options = DEFAULT_OPTIONS if options is None else options
     if built_in_denied(package_name, process, uid):
         return False, "built_in_deny", "builtin", 0
+    if any(matches(rule, package_name, process)
+           for rule in (shipped_blacklist() if blacklist is None else blacklist)):
+        return False, "blacklisted", "blacklist", 0
     manual_allow, manual_deny = rule_match(manual, package_name, process)
     _, auto_deny = rule_match(auto, package_name, process)
     if manual_deny or auto_deny:
         return False, "explicit_deny", "manual" if manual_deny else "auto", 0
+    needs_review = manual_allow and stale
+    manual_allow = manual_allow and not stale
+    has_scope = any(rule.split("#", 1)[0].strip().split(":")[0] == package_name
+                    for rule in manual if not rule.startswith("!"))
+    auto_allow = f"{package_name} #receiver" in auto
     if not manual_allow:
-        return False, "no_matching_allow", "none", 0
+        if has_scope and not needs_review:
+            return False, "no_matching_allow", "none", 0
+        if not auto_allow:
+            return ((False, "version_review", "manual", 0) if needs_review
+                    else (False, "no_matching_allow", "none", 0))
     mode = resolve_mode(modes, package_name, process)
     if mode in {"excluded", "invalid"}:
         return False, "mode_excluded" if mode == "excluded" else "mode_invalid", "modes", 0
     flags = flags_for_mode(mode, options)
     if not flags:
         return False, "no_capabilities", "options" if mode == "inherit" else "modes", 0
-    return True, "manual_allow", "manual", flags
+    return (True, "manual_allow", "manual", flags) if manual_allow else (True, "auto_allow", "auto", flags)
 
 
 def needs_property_hooks(flags):
@@ -292,23 +312,49 @@ class PolicyModelTest(unittest.TestCase):
         self.assertTrue(resolve_policy(neighbor, neighbor, manual=["!" + self.QIDIAN, neighbor])[0])
 
     def test_builtin_deny_cannot_be_bypassed_by_allow_or_mode(self):
-        keeta = "com.sankuai.sailor.afooddelivery"
-        self.assertIn(keeta, native_string_table("kExact"))
-        for package, process in [(keeta, keeta), (keeta, "custom"), ("", keeta + ":dppushservice")]:
-            self.assertEqual(resolve_policy(package, process, manual=[keeta], auto=[keeta],
-                                            modes=[process + "=full"])[1], "built_in_deny")
-        self.assertTrue(resolve_policy(keeta + "beta", keeta + "beta", manual=[keeta + "beta"])[0])
         self.assertEqual(resolve_policy("com.xiaomi.xmsf", "com.xiaomi.xmsf", manual=["com.xiaomi.xmsf"],
                                         modes=["com.xiaomi.xmsf=full"]),
                          (False, "built_in_deny", "builtin", 0))
         self.assertEqual(resolve_policy("com.example.app", "com.example.app", uid=1000,
                                         manual=["com.example.app"])[1], "built_in_deny")
 
+    def test_blacklist_beats_scan_results_manual_rules_and_modes(self):
+        self.assertIn(KEETA, shipped_blacklist())
+        self.assertNotIn(KEETA, native_string_table("kExact"))
+        for package, process in [(KEETA, KEETA), (KEETA, "custom"), ("", KEETA + ":dppushservice")]:
+            self.assertEqual(resolve_policy(package, process, manual=[KEETA],
+                                            auto=[KEETA + " #receiver"], modes=[process + "=full"]),
+                             (False, "blacklisted", "blacklist", 0))
+        neighbor = KEETA + "beta"
+        self.assertTrue(resolve_policy(neighbor, neighbor, auto=[neighbor + " #receiver"])[0])
+
+    def test_confirmed_receiver_turns_an_app_on_in_build_mode(self):
+        app = "com.example.app"
+        for process in (app, app + ":push"):
+            self.assertEqual(resolve_policy(app, process, auto=[app + " #receiver"]),
+                             (True, "auto_allow", "auto", SPOOF_BUILD_FIELDS))
+        # Review lines and bare names from older scans select nothing.
+        for line in ("#review " + app, app):
+            self.assertEqual(resolve_policy(app, app, auto=[line])[1], "no_matching_allow")
+
+    def test_manual_scope_replaces_the_default_one(self):
+        app, auto = "com.example.app", ["com.example.app #receiver"]
+        push = [app + ":push"]
+        self.assertEqual(resolve_policy(app, app, manual=push, auto=auto)[1], "no_matching_allow")
+        self.assertEqual(resolve_policy(app, app + ":push", manual=push, auto=auto)[1], "manual_allow")
+        # An update keeps the chosen scope for apps the scan vouches for, and pauses the others.
+        self.assertEqual(resolve_policy(app, app, manual=push, auto=auto, stale=True)[1],
+                         "no_matching_allow")
+        self.assertEqual(resolve_policy(app, app + ":push", manual=push, auto=auto, stale=True)[1],
+                         "auto_allow")
+        self.assertEqual(resolve_policy(app, app + ":push", manual=push, stale=True)[1],
+                         "version_review")
+        self.assertEqual(resolve_policy(app, app, manual=["!" + app], auto=auto)[1], "explicit_deny")
+
     def test_allow_reason_names_its_source(self):
         app = "com.example.app"
-        self.assertEqual(resolve_policy(app, app, manual=[app], auto=[app])[1:3],
+        self.assertEqual(resolve_policy(app, app, manual=[app], auto=[app + " #receiver"])[1:3],
                          ("manual_allow", "manual"))
-        self.assertFalse(resolve_policy(app, app + ":push", auto=[app], modes=[app+"=full"])[0])
         self.assertEqual(resolve_policy(app, app)[1:3], ("no_matching_allow", "none"))
 
     def test_mode_entry_never_selects_a_package(self):
@@ -350,8 +396,11 @@ class PolicyModelTest(unittest.TestCase):
 
     def test_inherit_follows_options_and_reports_empty_capabilities(self):
         app = "com.example.app"
-        options = dict(DEFAULT_OPTIONS, spoof_properties=False)
+        options = dict(DEFAULT_OPTIONS)
         self.assertEqual(resolve_policy(app, app, manual=[app], options=options)[3], SPOOF_BUILD_FIELDS)
+        self.assertEqual(resolve_policy(app, app, manual=[app],
+                                        options=dict(options, spoof_properties=True))[3],
+                         SPOOF_PROPERTIES | SPOOF_BUILD_FIELDS)
         # An explicit package mode is not narrowed by the global switches.
         self.assertEqual(resolve_policy(app, app, manual=[app], modes=[app + "=full"], options=options)[3],
                          SPOOF_PROPERTIES | SPOOF_BUILD_FIELDS)
@@ -362,6 +411,11 @@ class PolicyModelTest(unittest.TestCase):
     def test_model_tables_match_native_and_cli(self):
         self.assertEqual(native_string_table("kModeNames"), MODE_NAMES)
         self.assertEqual(native_string_table("kReasonNames"), REASON_NAMES)
+        shipped = (ROOT / "module/defaults/options.conf").read_text(encoding="utf-8")
+        native = (ROOT / "native/jni/module.cpp").read_text(encoding="utf-8")
+        for key, value in DEFAULT_OPTIONS.items():
+            self.assertIn(f"\n{key}={str(value).lower()}\n", shipped)
+            self.assertIn(f"bool {key} = {str(value).lower()};", native)
         cli = (ROOT / "module/bin/mipushctl").read_text(encoding="utf-8")
         self.assertIn("    " + "|".join(MODE_NAMES) + ") return 0 ;;", cli)
         defaults = (ROOT / "module/defaults/package_modes.conf").read_text(encoding="utf-8")

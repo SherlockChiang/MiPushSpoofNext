@@ -28,6 +28,7 @@ constexpr char kProfilePath[] = "/data/adb/mipush-spoof-next/profile.properties"
 constexpr char kManualPackagesPath[] = "/data/adb/mipush-spoof-next/packages.txt";
 constexpr char kAutoPackagesPath[] = "/data/adb/mipush-spoof-next/packages.auto.txt";
 constexpr char kModesPath[] = "/data/adb/mipush-spoof-next/package_modes.conf";
+constexpr char kBlacklistPath[] = "/data/adb/modules/mipush-spoof-next/defaults/blacklist.conf";
 
 constexpr uint32_t kMagic = 0x4d50534e;  // MPSN
 constexpr uint32_t kProtocolVersion = 1;
@@ -82,13 +83,16 @@ enum PolicyReason : uint32_t {
     kReasonNoCapabilities = 5,
     kReasonManualAllow = 6,
     kReasonVersionReview = 7,
+    kReasonAutoAllow = 8,
+    kReasonBlacklisted = 9,
 };
 
 static constexpr const char *kReasonNames[] = {
     "built_in_deny", "no_matching_allow", "explicit_deny", "mode_excluded",
     "mode_invalid", "no_capabilities", "manual_allow", "version_review",
+    "auto_allow", "blacklisted",
 };
-static_assert(sizeof(kReasonNames) / sizeof(kReasonNames[0]) == kReasonVersionReview + 1,
+static_assert(sizeof(kReasonNames) / sizeof(kReasonNames[0]) == kReasonBlacklisted + 1,
               "reason table changed");
 
 struct Request {
@@ -122,7 +126,7 @@ struct Response {
 };
 
 struct Options {
-    bool spoof_properties = true;
+    bool spoof_properties = false;
     bool spoof_build_fields = true;
     bool observe_properties = false;
     int log_level = 1;
@@ -132,6 +136,7 @@ struct RuleMatch {
     bool allowed = false;
     bool denied = false;
     bool needs_review = false;
+    bool has_scope = false;  // some allow rule names this package, whether or not it matches here
 };
 
 struct PolicyDecision {
@@ -472,7 +477,7 @@ static bool built_in_denied(const char *package_name, const char *process, int32
         "android", "system_server", "com.android.vending", "com.google.android.gms",
         "com.xiaomi.xmsf", "com.topjohnwu.magisk", "me.weishu.kernelsu",
         "com.rifsxd.ksunext", "me.bmax.apatch", "org.lsposed.manager",
-        "com.tencent.mm", "top.trumeet.mipush", "com.sankuai.sailor.afooddelivery"
+        "com.tencent.mm", "top.trumeet.mipush"
     };
     for (const char *denied : kExact) {
         if (matches_rule(denied, package_name, process)) return true;
@@ -484,6 +489,22 @@ static bool built_in_denied(const char *package_name, const char *process, int32
         if (has_prefix(candidate, prefix) || has_prefix(process, prefix)) return true;
     }
     return false;
+}
+
+// Apps shipped as known incompatible. Without the list nothing can be cleared, so deny.
+static bool blacklisted(const char *package_name, const char *process) {
+    FILE *file = fopen(kBlacklistPath, "r");
+    if (file == nullptr) return true;
+    bool found = false;
+    char line[512];
+    while (!found && fgets(line, sizeof(line), file) != nullptr) {
+        char *comment = strchr(line, '#');
+        if (comment != nullptr) *comment = '\0';
+        const char *rule = trim(line);
+        found = *rule != '\0' && matches_rule(rule, package_name, process);
+    }
+    fclose(file);
+    return found;
 }
 
 // The companion must not call PackageManager during specialization. The CLI binds each
@@ -520,15 +541,21 @@ static void evaluate_rule_file(const char *path, const char *package_name, const
         if (*rule == '\0') continue;
         const bool main_only = *rule == '=';
         if (main_only) ++rule;
+        const size_t owner_length = strcspn(rule, ":");
+        const bool owned = owner_length != 0 && strlen(package_name) == owner_length &&
+                           strncmp(rule, package_name, owner_length) == 0;
+        if (owned && !is_deny) match->has_scope = true;
         if (main_only ? strcmp(rule, process) != 0 : !matches_rule(rule, package_name, process)) continue;
         if (is_deny) {
             match->denied = true;
             continue;
         }
-        if (strcmp(path, kManualPackagesPath) != 0) continue;
-        const size_t owner_length = strcspn(rule, ":");
-        if (owner_length == 0 || strlen(package_name) != owner_length ||
-            strncmp(rule, package_name, owner_length) != 0) continue;
+        if (!owned) continue;
+        if (strcmp(path, kManualPackagesPath) != 0) {
+            // Bare names come from older, looser scans and need a new scan first.
+            if (comment != nullptr && strcmp(trim(comment), "receiver") == 0) match->allowed = true;
+            continue;
+        }
         if (current_install(comment)) match->allowed = true;
         else match->needs_review = true;
     }
@@ -619,12 +646,20 @@ static const char *mode_name(PackageMode mode) {
     return mode < kModeInvalid ? kModeNames[mode] : "invalid";
 }
 
-// Legacy scan files may contain bare allows. Only an explicit manual grant selects a target.
+// Apps whose MiPush receiver was confirmed by a scan are on by default. Manual rules narrow or
+// extend that: their scope replaces the default one, and they need a current APK record only when
+// no scan vouches for the package.
 static void resolve_policy(const Request &request, const char *package_name,
                            const Options &options, PolicyDecision *decision) {
     if (built_in_denied(package_name, request.process, request.uid)) {
         decision->reason = kReasonBuiltInDeny;
         decision->source = "builtin";
+        return;
+    }
+
+    if (blacklisted(package_name, request.process)) {
+        decision->reason = kReasonBlacklisted;
+        decision->source = "blacklist";
         return;
     }
 
@@ -638,11 +673,14 @@ static void resolve_policy(const Request &request, const char *package_name,
         return;
     }
     if (!manual.allowed) {
-        if (manual.needs_review) {
-            decision->reason = kReasonVersionReview;
-            decision->source = "manual";
+        if (manual.has_scope && !manual.needs_review) return;
+        if (!automatic.allowed) {
+            if (manual.needs_review) {
+                decision->reason = kReasonVersionReview;
+                decision->source = "manual";
+            }
+            return;
         }
-        return;
     }
 
     decision->mode = evaluate_mode_file(package_name, request.process);
@@ -658,8 +696,8 @@ static void resolve_policy(const Request &request, const char *package_name,
         return;
     }
     decision->target = true;
-    decision->reason = kReasonManualAllow;
-    decision->source = "manual";
+    decision->reason = manual.allowed ? kReasonManualAllow : kReasonAutoAllow;
+    decision->source = manual.allowed ? "manual" : "auto";
 }
 
 // Runs in the companion, which never receives a snapshot, so it uses the parsed options rather

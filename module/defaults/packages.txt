@@ -1,4 +1,5 @@
-# Scan results never grant access. Use mipushctl to bind an approval to the installed APK.
+# Apps with a MiPush receiver are on by default after a scan. Rules here override that.
+# Use mipushctl to add them, so that each one records the installed APK.
 # mipushctl app com.example.app main     (only the process named com.example.app)
 # mipushctl app com.example.app :push    (only com.example.app:push)
 # mipushctl app com.example.app enable   (all processes in the package)

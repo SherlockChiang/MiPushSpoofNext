@@ -5,7 +5,7 @@
 1. Zygisk 在 fork 后、specialize 前加载模块。
 2. `preAppSpecialize` 将 UID、进程名和 app data dir 发给 root companion；child app zygote
    为避免跨子进程继承而直接跳过。
-3. companion 读取 options，依次应用内置保护规则、`packages.txt`/`packages.auto.txt` 和
+3. companion 读取 options，依次应用内置保护规则、内置黑名单、`packages.txt`/`packages.auto.txt` 和
    `package_modes.conf`（见下文“目标选择与包级模式”），输出一行 `policy` 日志；命中后读取 profile，
    返回固定大小、带 magic/version 的不可变快照，其中 flags 已是该包的最终能力。
 4. 未命中或 IPC/配置错误：设置 `DLCLOSE_MODULE_LIBRARY`，不改变进程。
@@ -24,26 +24,31 @@ Action 入口立即打印进度并调用追加扫描，不读取输入设备事�
 扫描器批量读取独立安装目录下 `base.apk` 和拆分 APK 的路径、inode、大小、修改和状态变更时间。
 普通扫描与追加扫描根据这些信息、匹配规则版本、深度和大小上限复用检查结果。无可靠文件信息、
 检查失败或超限时重新检查。接收器和授权状态每次重新查询。二进制匹配使用固定字符串，支持时直接读取解压流。
-包管理器返回的 MiPush 接收器与 SDK 标记均用于发现候选。扫描器将所有候选写成
-`#review 包名` 注释并原子发布。Native 忽略旧版自动允许项。旧手动禁用与内置保护继续生效。
+包管理器返回的 MiPush 接收器与 SDK 标记均用于发现候选。只有确认注册了接收器的包写成 `包名 #receiver`
+并默认开启。仅有 SDK 标记的包和黑名单中的包写成 `#review 包名`。包信息读取失败或不在本次范围内时沿用
+上次的结果，且不写入缓存。文件原子发布。Native 忽略没有 `#receiver` 的旧版自动允许项，它们来自更宽松的匹配。
 
 ## 目标选择与包级模式
 
 `resolve_policy()` 的顺序固定，后一步永远不能把前一步的 deny 变成目标：
 
 1. 内置 deny（系统 UID、核心包、XMSF、GMS、root/模块管理器等）→ `built_in_deny`。
-2. `packages.txt` 或 `packages.auto.txt` 中任一 `!` 规则命中 → `explicit_deny`，`source` 标明
+2. 模块目录内的 `defaults/blacklist.conf` 命中 → `blacklisted`，覆盖该包全部进程。CLI、扫描器和 companion
+   读取同一个文件。文件不可读时无法判断，按全部命中处理，应用保持原始环境。
+3. `packages.txt` 或 `packages.auto.txt` 中任一 `!` 规则命中 → `explicit_deny`，`source` 标明
    来自 manual 还是 auto。扫描器每次重写 `packages.auto.txt` 也不会让人工排除失效。
-3. 只有 `packages.txt` 的授权能选中目标。包名、`=包名`、`包名:后缀` 分别表示整包、主进程、
+4. `packages.txt` 中的手动规则决定范围。包名、`=包名`、`包名:后缀` 分别表示整包、主进程、
    指定子进程。包名必须与数据目录一致。CLI 在同一行写入 `#apk 版本码 inode:mtime:大小 路径`，
    用户标记兼容时追加 `verified`。companion 启动时只对匹配的手动授权检查基础 APK 文件元数据。
    缺少记录、不可读取或文件发生变化时返回 `version_review`。有效授权返回 `manual_allow`。
    这种检查针对常规 APK 替换，无法识别只更新 split APK 或旧基础 APK 仍可访问的情况。
-4. `package_modes.conf` 决定被选中进程获得哪些能力。它不会单独选中任何包。
+5. `packages.auto.txt` 中的 `包名 #receiver` 默认开启整包 → `auto_allow`。该包存在手动允许规则时只按手动
+   范围选择进程，其中过期的记录仍然有效，因为扫描已确认这个包。
+6. `package_modes.conf` 决定被选中进程获得哪些能力。它不会单独选中任何包。
 
 | 模式 | flags | 说明 |
 | --- | --- | --- |
-| `inherit`（默认） | 来自 `options.conf` | 未配置时使用全局开关 |
+| `inherit`（默认） | 来自 `options.conf` | 未配置时使用全局开关，出厂为 `build` |
 | `full` | properties + build | 不受全局 `spoof_*` 开关收窄 |
 | `properties` | properties | 只装 `SystemProperties` hook |
 | `build` | build | 不装 JNI hook，写完 Build 字段后卸载库 |

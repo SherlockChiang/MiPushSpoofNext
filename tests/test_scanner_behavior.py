@@ -95,7 +95,9 @@ class ScannerBehaviorTest(unittest.TestCase):
         self.log = (self.state / "logs" / "scan.log").read_text(encoding="utf-8")
         lines = output.read_text(encoding="utf-8").splitlines()
         self.pending = [line.split()[1] for line in lines if line.startswith("#review ")]
-        return [line for line in lines if not line.startswith("#")]
+        enabled = [line for line in lines if not line.startswith("#")]
+        self.assertTrue(all(line.endswith(" #receiver") for line in enabled), enabled)
+        return [line.split()[0] for line in enabled]
 
     def ctl(self, *args, expected=0):
         result = subprocess.run([SH, self.cli.as_posix(), *args], env=self.env,
@@ -103,19 +105,27 @@ class ScannerBehaviorTest(unittest.TestCase):
         self.assertEqual(result.returncode, expected, result.stderr)
         return result.stdout.strip()
 
-    def test_keeta_is_never_added_or_retained(self):
+    def test_blacklisted_app_is_listed_but_stays_off(self):
         keeta = "com.sankuai.sailor.afooddelivery"
         self.add_package(keeta, {"classes.dex": SDK_DEX})
         self.receivers.write_text(keeta + "/.Receiver\n")
-        self.assertEqual(self.scan("--append", previous=[keeta]), [])
-        self.assertEqual(self.scan("--full"), [])
-        self.assertEqual(self.pending, [])
-        self.assertEqual(self.ctl("app-status", keeta), "protected")
+        for arguments in (["--append"], ["--full"]):
+            self.assertEqual(self.scan(*arguments, previous=[keeta + " #receiver"]), [])
+            self.assertEqual(self.pending, [keeta])
+            self.assertIn(f"candidate={keeta} reason=registered_receiver rule=blacklist "
+                          "mode=inherit action=skip", self.log)
+            self.assertIn("\nactive=0\n", self.log)
+        self.assertEqual(self.ctl("app-status", keeta), "blacklisted")
+        self.assertTrue(self.ctl("apps").startswith(f"blacklisted\t{keeta}\t"))
         self.ctl("enable", keeta + ":push", expected=2)
         self.ctl("mode", keeta, "full", expected=2)
         self.ctl("app", keeta, "enable", expected=2)
+        self.assertEqual(self.ctl("app-status", keeta + "beta"), "inactive")
+        # Without a readable list nothing can be cleared.
+        (self.box / "defaults" / "blacklist.conf").unlink()
+        self.assertEqual(self.ctl("app-status", "com.example.app"), "blacklisted")
 
-    def test_registered_receiver_only_creates_candidates(self):
+    def test_registered_receiver_turns_apps_on_by_default(self):
         self.receivers.write_text("com.direct/.Receiver\n")
         self.add_package("com.direct", readable=False)
         receiver = ('Receiver Resolver Table:\n  abcd com.owner/.Push filter ab12\n'
@@ -124,13 +134,54 @@ class ScannerBehaviorTest(unittest.TestCase):
         self.add_package("com.other", dump=receiver)
         self.add_package("com.service", dump=receiver.replace("Receiver", "Service")
                          .replace("com.owner", "com.service"))
-        self.assertEqual(self.scan(), [])
-        self.assertEqual(self.pending, ["com.direct", "com.other", "com.owner", "com.service"])
-        self.assertIn("candidate=com.owner reason=registered_receiver", self.log)
-        self.assertIn("candidate=com.other reason=metadata_marker", self.log)
-        self.assertEqual(self.ctl("app-status", "com.owner"), "pending")
+        self.assertEqual(self.scan(), ["com.direct", "com.owner"])
+        self.assertEqual(self.pending, ["com.other", "com.service"])
+        self.assertIn("candidate=com.owner reason=registered_receiver rule=default_on "
+                      "mode=inherit action=inject", self.log)
+        self.assertIn("candidate=com.other reason=metadata_marker rule=review "
+                      "mode=inherit action=skip", self.log)
+        self.assertIn("\nactive=2\n", self.log)
+        self.assertEqual(self.ctl("inherit-mode"), "build")
+        self.assertEqual(self.ctl("app-status", "com.owner"), "default")
+        self.assertEqual(self.ctl("app-status", "com.other"), "pending")
+        self.assertIn("default\tcom.owner\tinherit\tnone\t0\tall\t-", self.ctl("apps"))
+        # Bare names come from older, looser scans and wait for a new one.
         (self.state / "packages.auto.txt").write_bytes(b"com.owner\n")
         self.assertEqual(self.ctl("app-status", "com.owner"), "pending")
+
+    def test_default_app_can_be_turned_off_narrowed_and_restored(self):
+        app = "com.example.app"
+        self.add_package(app)
+        self.receivers.write_text(app + "/.Receiver\n")
+        self.assertEqual(self.scan(), [app])
+        self.ctl("app", app, "disable")
+        self.assertEqual(self.scan("--append"), [app])
+        self.assertEqual(self.ctl("app-status", app), "disabled")
+        self.assertIn("rule=manual_deny mode=inherit action=skip", self.log)
+        self.ctl("app", app, "auto")
+        self.assertEqual(self.ctl("app-status", app), "default")
+        self.assertEqual(self.ctl("state", app + ":push"), "default")
+        self.ctl("app", app, "main")
+        self.assertEqual(self.ctl("app-status", app), "custom")
+        self.assertEqual(self.ctl("state", app + ":push"), "inactive")
+        self.ctl("verify", app)
+        (self.box / "apk" / f"{app}.apk").write_bytes(b"updated")
+        # The scope survives an update; the version and test result recorded for it do not.
+        self.assertEqual(self.ctl("apps"), f"custom\t{app}\tinherit\tnone\t0\tmain\t-")
+        self.assertEqual(self.ctl("state", app + ":push"), "inactive")
+
+    def test_unreadable_metadata_keeps_the_earlier_default(self):
+        self.add_package("com.on", {"classes.dex": SDK_DEX})
+        self.add_package("com.off", {"classes.dex": SDK_DEX})
+        stub = self.box / "bin" / "dumpsys"
+        stub.write_text("#!/bin/sh\nexit 1\n")
+        self.assertEqual(self.scan(previous=["com.on #receiver", "#review com.off"]), ["com.on"])
+        self.assertEqual(self.pending, ["com.off"])
+        self.assertIn("candidate=com.on reason=receiver_unknown rule=default_on", self.log)
+        stub.write_text("#!/bin/sh\nexit 0\n")
+        self.assertEqual(self.scan(), [])
+        self.assertIn("cache_hits=0\n", self.log)
+        self.assertEqual(self.pending, ["com.off", "com.on"])
 
     def test_sdk_only_downgrades_old_allow_and_requires_explicit_enable(self):
         app = "com.sdk"
@@ -151,8 +202,8 @@ class ScannerBehaviorTest(unittest.TestCase):
         self.assertEqual(self.scan("--append"), [])
         self.assertEqual(self.pending, [app])
         self.receivers.write_text(app + "/.Receiver\n")
-        self.assertEqual(self.scan(), [])
-        self.assertEqual(self.pending, [app])
+        self.assertEqual(self.scan(), [app])
+        self.assertEqual(self.pending, [])
 
     def test_legacy_grants_and_updated_apks_need_confirmation(self):
         app = "com.example.app"
@@ -267,9 +318,9 @@ class ScannerBehaviorTest(unittest.TestCase):
         self.add_package("com.stale", {"classes.dex": PLAIN_DEX})
         self.add_package("com.real", {"classes.dex": SDK_DEX})
         self.receivers.write_text("com.real/.Receiver\n")
-        result = self.scan(previous=["com.broken", "com.stale", "com.gone"])
-        self.assertEqual(result, [])
-        self.assertEqual(self.pending, ["com.broken", "com.real"])
+        result = self.scan(previous=["com.broken #receiver", "com.stale #receiver", "com.gone"])
+        self.assertEqual(result, ["com.broken", "com.real"])
+        self.assertEqual(self.pending, [])
         self.assertIn("status=ok_with_skips\n", self.log)
         self.assertIn("retained=1\n", self.log)
         self.assertIn("new_detected=1\n", self.log)
@@ -292,9 +343,9 @@ class ScannerBehaviorTest(unittest.TestCase):
         manual = self.state / "packages.txt"
         manual.write_bytes(b"com.stale\n!com.fresh\n")
         result = self.scan("--append", previous=["com.stale", "com.known", "com.gone",
-                                                 "com.system.kept", "com.broken"])
-        self.assertEqual(result, [])
-        self.assertEqual(self.pending, ["com.broken", "com.fresh", "com.known", "com.system.kept"])
+                                                 "com.system.kept #receiver", "com.broken"])
+        self.assertEqual(result, ["com.fresh", "com.known", "com.system.kept"])
+        self.assertEqual(self.pending, ["com.broken"])
         self.assertEqual(manual.read_bytes(), b"com.stale\n!com.fresh\n")
         self.assertIn("pruned_stale=1\n", self.log)
         self.assertIn("stale=com.stale\n", self.log)

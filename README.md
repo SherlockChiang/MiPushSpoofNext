@@ -41,7 +41,7 @@
 
 ## 安装
 
-1. 在 root 管理器中安装 `MiPushSpoofNext-v0.1.2.zip`。
+1. 在 root 管理器中安装 `MiPushSpoofNext-v0.1.3.zip`。
 2. 确保 Zygisk provider 已启用，然后重启。
 3. 在 KernelSU/APatch 管理器中打开模块的 WebUI，即可图形化扫描和管理应用；Magisk
    管理器没有通用 WebUI 入口时，点击模块的“操作/Action”按钮作为兼容入口。Action 只执行
@@ -54,7 +54,7 @@
 su -c '/data/adb/modules/mipush-spoof-next/bin/mipushctl list'
 su -c '/data/adb/modules/mipush-spoof-next/bin/mipushctl app-status com.example.app'
 
-# 整个应用的清除授权、授权和持续禁用
+# 整个应用：恢复默认、开启、关闭
 su -c '/data/adb/modules/mipush-spoof-next/bin/mipushctl app com.example.app auto'
 su -c '/data/adb/modules/mipush-spoof-next/bin/mipushctl app com.example.app enable --apply'
 su -c '/data/adb/modules/mipush-spoof-next/bin/mipushctl app com.example.app disable --apply'
@@ -63,17 +63,25 @@ su -c '/data/adb/modules/mipush-spoof-next/bin/mipushctl app com.example.app dis
 `--apply` 会在规则原子保存后强停应用；省略时可稍后自行重启。若应用处于 Magisk 强制
 DenyList/卸载列表，需先将其移出，否则 Zygisk 模块不会进入该进程。
 
-**扫描只发现候选，默认保留原始环境。** 已注册小米推送接收器和仅含 SDK 标记的应用都需要手动授权。
-升级后，旧自动名单立即失去授权作用。旧手动允许项保留在列表里，缺少安装记录时显示“需重新确认”。
-禁用项继续生效。Keeta 等受保护应用无法授权。
+**扫描后，注册了 MiPush 接收器的应用默认开启“仅 Build”伪装。** 扫描可能需要几分钟，请等待完成。
+结果在应用重新打开后生效。**如果某个应用打开异常，请在 WebUI 中点它的“关闭”**，模块会停止伪装并强停该应用。
 
-WebUI 中先选择模式，再点“授权”。授权范围默认选中仅主进程，也可指定一个冒号子进程或整个应用。
-这些操作会替换该包原有的手动范围。每次启动前检查授权时记录的基础 APK，文件被替换或不可读时暂停授权。
-应用更新后请复查模式和范围，再重新授权。“标记兼容”用于记录自己测试过的应用版本。
-“恢复原始”会撤销整包授权并立即强停，请手动重新打开应用。保留的模式设置仅在再次授权后生效。
+以下应用即使被扫描到也不会默认开启：
+
+- 内置黑名单 `module/defaults/blacklist.conf` 中的应用。它们已知在伪装后无法正常使用，手动也不能开启。
+  目前包含 Keeta：它的安装包里没有 MiPush SDK，伪装没有收益，且在仅 Build 模式下无法正常打开。
+  模块更新会替换这个文件，自己要长期关闭的应用请用“关闭”。
+- 只含 SDK 字符串、没有注册 MiPush 接收器的应用，显示为“未开启”。没有接收器就收不到 MiPush 消息，
+  伪装只会带来风险。确有需要时可手动开启。
+
+升级前的旧自动名单需要重新扫描一次才会开启。
+
+WebUI 的“范围”可改为仅主进程、一个冒号子进程或整个应用，并替换该包原有的手动规则。扫描已确认接收器的应用
+在更新后继续沿用所选范围。其他手动开启的应用会记录当时的基础 APK，文件被替换或不可读时暂停，并显示
+“需重新确认”。“标记兼容”用于记录自己测试过的应用版本。“恢复默认”清除手动规则。
 
 ```sh
-# 设置模式后，仅授权包名对应的主进程
+# 设置模式后，仅开启包名对应的主进程
 mipushctl mode com.example.app build
 mipushctl app com.example.app main
 # 将范围改为仅 :push 子进程
@@ -107,11 +115,12 @@ su -c '/data/adb/modules/mipush-spoof-next/bin/mipushctl auto com.example.app:ca
 ```
 
 整包 `app` 命令会清理该包已有的包级和子进程手工规则，再写入唯一的新状态，避免 allow 与
-deny 同时残留。`auto` 清除手工授权和禁用，回到默认未授权状态。
+deny 同时残留。`auto` 清除手工规则，回到扫描决定的默认状态。
 
-WebUI 支持筛选包名、添加漏扫包和修改伪装模式。授权范围与伪装模式独立。
-“跟随全局”使用当前 options.conf 的开关，出厂配置下为完整伪装。仅 Build 仍会改变授权进程中所有代码
-看到的身份，可能影响登录和业务功能。仅观察会安装属性读取钩子。原始环境模式排除本模块的全部修改和观察。
+WebUI 显示应用名称（由 root 管理器提供，读取不到时只显示包名），支持按名称或包名筛选、添加漏扫包和修改
+伪装模式。开启范围与伪装模式独立。“跟随全局”使用当前 options.conf 的开关，出厂配置下为仅 Build。
+仅 Build 仍会改变所选进程中所有代码看到的品牌和制造商，个别应用可能因此登录或打开异常。
+仅观察会安装属性读取钩子。原始环境模式排除本模块的全部修改和观察。
 当 vendor 分区文件中的品牌或制造商与对应的运行值不一致时，WebUI 显示差异，具体来源需要查阅启动日志。
 所有状态和测试记录均保存在本机。
 
@@ -130,7 +139,7 @@ Release 附件尚未就绪时误报更新。该格式与 Magisk 官方模块更�
 配置保存在 `/data/adb/mipush-spoof-next`，权限为 `0700/0600`：
 
 - `packages.txt`：手工规则，升级保留。
-- `packages.auto.txt` 由扫描器生成，仅保存候选。新记录使用 `#review 包名`。
+- `packages.auto.txt` 由扫描器生成。`包名 #receiver` 表示默认开启，`#review 包名` 表示发现但不开启。
 - `scan.cache` 保存 APK 文件信息、扫描命中类型和加固标记，删除后下次扫描自动重建。
 - `package_modes.conf`：可选的包级能力模式，升级保留。
 - `options.conf`：功能和日志开关。
@@ -146,8 +155,7 @@ profile；该操作保留手动规则和自动扫描候选。
 匹配一个进程。以 `!` 开头的 deny 规则优先于允许规则。请通过 WebUI 或 CLI 生成带安装记录的授权。
 
 系统核心 UID、`system_server`、Android 核心包、GMS/Vending、XMSF、历史上游标记为不兼容的
-微信/旧 MiPush Manager、Keeta（`com.sankuai.sailor.afooddelivery`）以及常见 root/模块管理器
-有不可关闭的保护性 deny；Zygisk 虽会调用 server specialization 回调，但模块不会在
+微信/旧 MiPush Manager 以及常见 root/模块管理器有不可关闭的保护性 deny，内置黑名单同样优先于所有规则；Zygisk 虽会调用 server specialization 回调，但模块不会在
 `system_server` 安装 hook 或保留自身 so。
 
 ### 包级能力模式
@@ -159,7 +167,7 @@ profile；该操作保留手动规则和自动扫描候选。
 su -c '/data/adb/modules/mipush-spoof-next/bin/mipushctl mode com.example.app build --apply'
 # 其余模式：inherit（默认，跟随 options.conf）、full、properties、observe、excluded
 su -c '/data/adb/modules/mipush-spoof-next/bin/mipushctl mode com.example.app'
-# 查看 inherit 按当前 options.conf 等效于哪种模式（默认配置为 full）
+# 查看 inherit 按当前 options.conf 等效于哪种模式（默认配置为 build）
 su -c '/data/adb/modules/mipush-spoof-next/bin/mipushctl inherit-mode'
 ```
 
@@ -231,7 +239,7 @@ MiPush SDK 版本均兼容；请按 [测试清单](docs/TESTING.md) 补做自己
 - 不伪装 PackageManager、Telephony、Settings、设备标识符或 Play Integrity。若未来实测新
   MiPush SDK 确实依赖这些面，建议作为独立、可选 LSPosed adapter，而不是扩大默认 Zygisk
   攻击面。
-- 目前只有上述 XQ-CQ72 的单机冒烟，尚未形成跨 ROM/页大小/SDK 的兼容矩阵。`v0.1.2` 仍是
+- 目前只有上述 XQ-CQ72 的单机冒烟，尚未形成跨 ROM/页大小/SDK 的兼容矩阵。`v0.1.3` 仍是
   实验性工程基线；报告实机结果时应附 Android 版本、root/Zygisk provider、目标包、XMSF
   版本及 `MiPushSpoofNext` 日志。
 
@@ -247,7 +255,7 @@ MiPush SDK 版本均兼容；请按 [测试清单](docs/TESTING.md) 补做自己
 ./scripts/build.ps1
 ```
 
-脚本会优先识别 `%LOCALAPPDATA%\Android\Sdk`，然后查找 SDK side-by-side 的 NDK；r27d 的
+脚本会识别 `ANDROID_SDK_ROOT`、`ANDROID_HOME` 和 `%LOCALAPPDATA%\Android\Sdk`，然后查找 SDK side-by-side 的 NDK；r27d 的
 SDK revision 为 `27.3.13750724`。也支持把对应版本解压到 `%USERPROFILE%\ndk\27.3.13750724`。如果 NDK 尚未安装，可运行
 `./scripts/android-env.ps1 -InstallR27d`，该命令需要 SDK Manager 能访问 Google 下载源。
 

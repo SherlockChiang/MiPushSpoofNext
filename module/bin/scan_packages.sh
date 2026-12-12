@@ -16,6 +16,7 @@ for argument in "$@"; do
   esac
 done
 
+BLACKLIST="${SCRIPT_DIR%/bin}/defaults/blacklist.conf"
 STATE=/data/adb/mipush-spoof-next
 OUTPUT="$STATE/packages.auto.txt"
 CACHE="$STATE/scan.cache"
@@ -239,7 +240,7 @@ apk_stamps() {
 
 # Include the search options and matcher revision. A full scan always reads
 # the archives again. An incomplete stamp set cannot establish a cache hit.
-cache_key="1:$scan_deep:$scan_max_apk_bytes"
+cache_key="2:$scan_deep:$scan_max_apk_bytes"
 if ! apk_stamps > "$TMP/stamps" 2>/dev/null; then
   : > "$TMP/stamps"
 fi
@@ -288,8 +289,7 @@ while read -r package _stamp cached _packer; do
   fi
   case "$package" in
     ''|*[!A-Za-z0-9._-]*|android|android.*|com.android.*|com.google.*|com.xiaomi.xmsf|com.tencent.mm|top.trumeet.mipush|\
-    com.topjohnwu.magisk|me.weishu.kernelsu|com.rifsxd.ksunext|me.bmax.apatch|org.lsposed.manager|\
-    com.sankuai.sailor.afooddelivery)
+    com.topjohnwu.magisk|me.weishu.kernelsu|com.rifsxd.ksunext|me.bmax.apatch|org.lsposed.manager)
       continue
       ;;
   esac
@@ -314,10 +314,12 @@ while read -r package _stamp cached _packer; do
   # package_failed means this package could not be fully inspected: unless a
   # marker is found anyway, its previous candidate state is kept as it was.
   package_failed=0
+  receiver_unknown=0
   if command -v dumpsys >/dev/null 2>&1; then
     if ! dumpsys package "$package" > "$TMP/package-dump" 2>/dev/null; then
       echo "package_dump_failed=$package" >> "$TMP/errors"
       package_failed=1
+      receiver_unknown=1
     elif has_receiver "$package"; then
       echo "$package registered_receiver" >> "$TMP/found"
       continue
@@ -436,6 +438,8 @@ while read -r package _stamp cached _packer; do
   done < "$TMP/apks"
 
   if [ "$found" -ne 0 ]; then
+    # Without package metadata the receiver check is open, so this is never cached.
+    [ "$receiver_unknown" -eq 0 ] || found_reason=receiver_unknown
     echo "$package $found_reason" >> "$TMP/found"
   elif [ "$package_failed" -ne 0 ]; then
     echo "$package" >> "$TMP/failed"
@@ -459,13 +463,15 @@ count_lines() {
 
 awk '{ print $1 }' "$TMP/found" > "$TMP/found-packages" || fail_scan "cannot read scan result"
 sort -u "$TMP/found-packages" > "$TMP/detected" || fail_scan "cannot sort scan result"
-: > "$TMP/previous" || fail_scan "cannot initialize previous result"
+: > "$TMP/previous-rules" || fail_scan "cannot initialize previous result"
 if [ -f "$OUTPUT" ]; then
-  awk '{
-    sub(/^#review /, "")
-    if ($0 ~ /^[A-Za-z0-9._-]+$/ && $0 != "com.sankuai.sailor.afooddelivery") print
-  }' "$OUTPUT" > "$TMP/previous" || fail_scan "cannot read previous candidates"
+  cat "$OUTPUT" > "$TMP/previous-rules" || fail_scan "cannot read previous candidates"
 fi
+awk '{
+  sub(/^#review /, "")
+  sub(/ #receiver$/, "")
+  if ($0 ~ /^[A-Za-z0-9._-]+$/) print
+}' "$TMP/previous-rules" > "$TMP/previous" || fail_scan "cannot read previous candidates"
 # Carry over previous candidates the scan could not judge:
 #   --append  keeps installed candidates that failed or were outside the scan;
 #   rebuild   keeps only those whose inspection failed this time.
@@ -492,8 +498,23 @@ pruned_count=0
 # context on some Android/provider combinations.
 PUBLISH_TMP="$OUTPUT.tmp.$$"
 rm -f "$PUBLISH_TMP" || fail_scan "cannot replace temporary scan result"
-# Use comments so a rollback to an older native library cannot activate scan results.
-sed 's/^/#review /' "$TMP/result" > "$PUBLISH_TMP" || fail_scan "cannot publish candidates"
+# "package #receiver" turns an app on by default. "#review package" lists it but leaves it off:
+# blacklisted apps, and apps with SDK strings but no MiPush receiver, which cannot use MiPush
+# whatever identity they see. A package not judged this time keeps its earlier default.
+sed -e 's/#.*//' -e 's/[[:space:]]//g' "$BLACKLIST" > "$TMP/blacklist" || \
+  fail_scan "cannot read the blacklist"
+awk '
+  FILENAME == ARGV[1] { reason[$1]=$2; next }
+  FILENAME == ARGV[2] { if ($2 == "#receiver") earlier[$1]=1; next }
+  FILENAME == ARGV[3] { blacklisted[$1]=1; next }
+  {
+    why=($1 in reason) ? reason[$1] : "receiver_unknown"
+    on=(why == "registered_receiver" || (why == "receiver_unknown" && ($1 in earlier)))
+    if (on && !($1 in blacklisted)) print $1 " #receiver"
+    else print "#review " $1
+  }
+' "$TMP/found" "$TMP/previous-rules" "$TMP/blacklist" "$TMP/result" > "$PUBLISH_TMP" || \
+  fail_scan "cannot publish candidates"
 chmod 0600 "$PUBLISH_TMP" || fail_scan "cannot secure scan result"
 chown 0:0 "$PUBLISH_TMP" || fail_scan "cannot set scan result ownership"
 mv -f "$PUBLISH_TMP" "$OUTPUT" || fail_scan "cannot publish scan result"
@@ -537,6 +558,8 @@ while IFS= read -r package; do
   reason=$(awk -v package="$package" '$1 == package { print $2; exit }' "$TMP/found")
   info=$(awk -v pkg="$package" '$2 == pkg {print $1, $3; exit}' "$TMP/apps")
   case "${info%% *}" in
+    default) rule=default_on; action=inject ;;
+    blacklisted) rule=blacklist; action=skip ;;
     disabled) rule=manual_deny; action=skip ;;
     enabled) rule=manual_allow; action=inject ;;
     custom) rule=custom; action=per_process ;;
@@ -570,6 +593,7 @@ if awk '
 fi
 
 count=$(count_lines "$TMP/result")
+active_count=$(awk '/ action=(inject|per_process) / { count++ } END { print count + 0 }' "$TMP/decisions")
 elapsed=$(( $(date +%s) - started ))
 {
   echo "scan_time=$(date '+%Y-%m-%dT%H:%M:%S%z')"
@@ -593,7 +617,7 @@ elapsed=$(( $(date +%s) - started ))
     sed 's/^/unverified=/' "$TMP/failed"
   fi
   echo "detected=$count"
-  sed 's/^/review=/' "$TMP/result"
+  echo "active=$active_count"
   cat "$TMP/decisions"
 } > "$LOG.tmp.$$"
 if ! chmod 0600 "$LOG.tmp.$$" || ! mv -f "$LOG.tmp.$$" "$LOG"; then
@@ -608,7 +632,7 @@ else
   [ "$retained_count" -eq 0 ] || \
     echo "Kept $retained_count earlier candidate(s) that could not be inspected this time."
 fi
-echo "Scan completed in ${elapsed}s ($cache_hits cached). Use the WebUI to approve individual apps or processes."
+echo "Scan completed in ${elapsed}s ($cache_hits cached). $active_count of $count app(s) are on."
 if [ "$count" -gt 0 ]; then
   awk '{
     delete field
@@ -622,7 +646,8 @@ if [ "$count" -gt 0 ]; then
 else
   echo "  (none)"
 fi
-echo "Restart listed apps after editing rules. A reboot is not required for rule changes."
+echo "Reopen the listed apps to apply changes; no reboot is needed."
+echo "If an app stops opening properly, turn it off in the WebUI or run: mipushctl app <package> disable --apply"
 if [ "$scan_incomplete" -ne 0 ]; then
   echo "Some APKs or package metadata could not be fully scanned; inspect $LOG or add them manually." >&2
 fi

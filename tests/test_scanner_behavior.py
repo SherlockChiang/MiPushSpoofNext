@@ -197,6 +197,59 @@ class ScannerBehaviorTest(unittest.TestCase):
                          ["com.real.dex", "com.real.manifest", "com.real.multidex"])
         self.assertIn("status=ok\n", self.log)
 
+    def test_cache_tracks_split_changes_and_never_reuses_consent(self):
+        app = "com.cache"
+        self.add_package(app, {"classes.dex": PLAIN_DEX})
+        directory = self.box / "apk" / "install=="
+        directory.mkdir()
+        base = directory / "base.apk"
+        (self.box / "apk" / f"{app}.apk").rename(base)
+        self.packages = [f"package:{base}={app}"]
+        paths = self.fix / "path" / app
+        paths.write_text(f"package:{base}\n")
+        self.scan()
+        self.scan("--append")
+        self.assertIn("cache_hits=1\n", self.log)
+        self.assertEqual(self.pending, [])
+        split = directory / "split.apk"
+        with zipfile.ZipFile(split, "w") as archive:
+            archive.writestr("AndroidManifest.xml", b"manifest")
+            archive.writestr("classes.dex", b"\x00" * 65536 + b"com/xiaomi.push/sdk\x00")
+        paths.write_text(f"package:{base}\npackage:{split}\n")
+        self.scan()
+        self.assertIn("cache_hits=0\n", self.log)
+        self.assertEqual(self.pending, [app])
+        self.ctl("app", app, "disable")
+        self.scan()
+        self.assertIn("cache_hits=1\n", self.log)
+        self.assertIn("rule=manual_deny mode=inherit action=skip", self.log)
+        self.scan(options="scan_deep=false\nscan_max_apk_bytes=0\n")
+        self.assertIn("cache_hits=0\n", self.log)
+        self.scan(options="scan_deep=false\nscan_max_apk_bytes=1\n")
+        self.assertIn("cache_hits=0\n", self.log)
+        self.assertIn("unverified=com.cache\n", self.log)
+        self.scan("--full")
+        self.assertIn("cache_hits=0\n", self.log)
+        split.unlink()
+        paths.write_text(f"package:{base}\n")
+        self.scan("--append", options="scan_deep=true\nscan_max_apk_bytes=0\n")
+        self.assertIn("cache_hits=0\n", self.log)
+        self.assertEqual(self.pending, [])
+
+    def test_extraction_failure_cannot_be_cached_as_a_miss(self):
+        self.add_package("com.partial", {"classes.dex": PLAIN_DEX})
+        stub = self.box / "bin" / "unzip"
+        stub.write_text('#!/bin/sh\nif [ "$3" = classes.dex ]; then echo MiPushClient; exit 2; fi\n'
+                        f'exec "{UNZIP}" "$@"\n')
+        stub.chmod(0o755)
+        self.scan(previous=["com.partial"])
+        self.assertIn("unverified=com.partial\n", self.log)
+        self.assertEqual(self.pending, ["com.partial"])
+        stub.unlink()
+        self.scan()
+        self.assertIn("cache_hits=0\n", self.log)
+        self.assertEqual(self.pending, [])
+
     def test_scan_deep_controls_resource_and_native_search(self):
         self.add_package("com.native", {"classes.dex": PLAIN_DEX, "lib/arm64-v8a/libpush.so": SDK_LIB})
         self.add_package("com.resource", {"resources.arsc": b"\x02\x00com.xiaomi.mipush.sdk\x00"})

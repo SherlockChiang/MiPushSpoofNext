@@ -97,8 +97,9 @@ native 库，也不运行 dexlist；默认不限制单个 split APK 大小。扫
 `scan` 会重建自动候选列表，用来清掉不再命中的包。高级用户仍可精确管理单个
 子进程；旧版 `add/deny/remove` 命令也继续兼容：
 
-Action 和 CLI 会每处理约 25 个包输出一次进度；完整扫描耗时较长时可在管理器输出或
-`logs/scan.log` 中确认仍在运行。
+Action 和 CLI 每 10 条记录输出进度。WebUI 显示计时和复用数量。
+普通扫描和追加扫描会复用基础 APK 与拆分包均未变化的检查结果。安装、更新、移除拆分包或调整深度和大小限制后，
+受影响的应用会重新检查。接收器、手动授权和模式每次重新读取。`scan --full` 跳过缓存并解除扫描范围和大小限制。
 
 ```sh
 su -c '/data/adb/modules/mipush-spoof-next/bin/mipushctl disable com.example.app:camera'
@@ -130,6 +131,7 @@ Release 附件尚未就绪时误报更新。该格式与 Magisk 官方模块更�
 
 - `packages.txt`：手工规则，升级保留。
 - `packages.auto.txt` 由扫描器生成，仅保存候选。新记录使用 `#review 包名`。
+- `scan.cache` 保存 APK 文件信息、扫描命中类型和加固标记，删除后下次扫描自动重建。
 - `package_modes.conf`：可选的包级能力模式，升级保留。
 - `options.conf`：功能和日志开关。
 - `profile.properties`：当前 profile 快照。

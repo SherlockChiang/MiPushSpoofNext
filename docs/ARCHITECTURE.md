@@ -21,6 +21,9 @@ Zygisk 会调用 server specialization 回调，但模块立即请求卸载，�
 Action 入口立即打印进度并调用追加扫描，不读取输入设备事件；扫描范围遵循当前 options.conf，必要时可由 CLI 显式请求全量扫描。扫描器先检查包元数据，再遍历每个 split APK
 的 manifest/resources、dex 与 native library。`--append` 保留范围外仍安装的候选，清理已卸载和已确认未命中的包。
 单个 APK 检查失败时保留原有候选状态。`scan_deep=false` 时跳过 resources 与 native library。
+扫描器批量读取独立安装目录下 `base.apk` 和拆分 APK 的路径、inode、大小、修改和状态变更时间。
+普通扫描与追加扫描根据这些信息、匹配规则版本、深度和大小上限复用检查结果。无可靠文件信息、
+检查失败或超限时重新检查。接收器和授权状态每次重新查询。二进制匹配使用固定字符串，支持时直接读取解压流。
 包管理器返回的 MiPush 接收器与 SDK 标记均用于发现候选。扫描器将所有候选写成
 `#review 包名` 注释并原子发布。Native 忽略旧版自动允许项。旧手动禁用与内置保护继续生效。
 

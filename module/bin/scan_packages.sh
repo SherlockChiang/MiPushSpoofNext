@@ -18,6 +18,7 @@ done
 
 STATE=/data/adb/mipush-spoof-next
 OUTPUT="$STATE/packages.auto.txt"
+CACHE="$STATE/scan.cache"
 LOG="$STATE/logs/scan.log"
 LOCK="$STATE/.scan.lock"
 TMP=
@@ -32,6 +33,7 @@ cleanup() {
   [ -z "$TMP" ] || rm -rf "$TMP"
   [ -z "$PUBLISH_TMP" ] || rm -f "$PUBLISH_TMP"
   rm -f "$LOG.tmp.$$"
+  rm -f "$CACHE.tmp.$$"
   if [ "$LOCK_HELD" -ne 0 ] && [ -n "$LOCK_TOKEN" ] && [ -f "$LOCK/token" ]; then
     owner_token=
     read -r owner_token < "$LOCK/token"
@@ -153,7 +155,7 @@ fi
 } > "$TMP/markers" || fail_scan "cannot prepare SDK markers"
 binary_grep=
 for tool in /system/bin/grep grep; do
-  if printf 'before\000com/xiaomi/mipush/sdk\000' | "$tool" -aFq -f "$TMP/markers" 2>/dev/null; then
+  if printf 'before\000com/xiaomi/mipush/sdk\000' | "$tool" -aFc -f "$TMP/markers" >/dev/null 2>&1; then
     binary_grep=$tool
     break
   fi
@@ -165,6 +167,25 @@ contains_marker() {
     tr '\000' '\n' < "$1" | grep -Fq -f "$TMP/markers"
   fi
 }
+
+# Count matches to drain the stream. Check unzip separately because POSIX sh
+# returns only the final command's exit status for a pipeline.
+scan_entry() {
+  if [ -z "$binary_grep" ]; then
+    unzip -p "$1" "$2" > "$TMP/entry-bytes" 2>/dev/null || return 2
+    contains_marker "$TMP/entry-bytes"
+    return
+  fi
+  (
+    unzip -p "$1" "$2" 2>/dev/null && echo "$entry_index" > "$TMP/extracted"
+  ) | "$binary_grep" -aFc -f "$TMP/markers" > /dev/null
+  status=$?
+  read -r completed < "$TMP/extracted" && [ "$completed" = "$entry_index" ] || return 2
+  return "$status"
+}
+entry_index=0
+: > "$TMP/extracted" || fail_scan "cannot initialize extraction status"
+
 for action in RECEIVE_MESSAGE MESSAGE_ARRIVED; do
   if cmd package query-receivers --components -a "com.xiaomi.mipush.$action" \
       > "$TMP/query" 2>> "$TMP/package-list.err"; then
@@ -196,24 +217,77 @@ sed -n 's/^package://p' "$TMP/installed-raw" > "$TMP/installed" || \
 : > "$TMP/failed" || fail_scan "cannot initialize failure list"
 : > "$TMP/misses" || fail_scan "cannot initialize verified misses"
 
+# Inspect base and split metadata in batches. Only installations with a
+# dedicated base.apk directory have a predictable split layout.
+apk_stamps() {
+  set --
+  while IFS= read -r line; do
+    case "$line" in package:/*=*) ;; *) continue ;; esac
+    path=${line#package:}
+    path=${path%=*}
+    case "$path" in
+      */base.apk) set -- "$@" "${path%/*}"/*.apk ;;
+      *) continue ;;
+    esac
+    if [ "$#" -ge 128 ]; then
+      stat -c '%n %i:%s:%Y:%Z' "$@" || return 1
+      set --
+    fi
+  done < "$TMP/packages"
+  [ "$#" -eq 0 ] || stat -c '%n %i:%s:%Y:%Z' "$@"
+}
+
+# Include the search options and matcher revision. A full scan always reads
+# the archives again. An incomplete stamp set cannot establish a cache hit.
+cache_key="1:$scan_deep:$scan_max_apk_bytes"
+if ! apk_stamps > "$TMP/stamps" 2>/dev/null; then
+  : > "$TMP/stamps"
+fi
+: > "$TMP/old-cache" || fail_scan "cannot prepare cache"
+if [ "$FULL" -eq 0 ] && [ -f "$CACHE" ]; then
+  cat "$CACHE" > "$TMP/old-cache" || : > "$TMP/old-cache"
+fi
+awk -v key="$cache_key" '
+  FILENAME == ARGV[1] {
+    if (NF != 2) next
+    path=$1
+    sub(/\/[^\/]+\.apk$/, "", path)
+    files[path]=files[path] "|" $1 ":" $2
+    present[$1]=1
+    next
+  }
+  FILENAME == ARGV[2] {
+    if (NF != 4) next
+    stamp[$1]=$2; result[$1]=$3; packer[$1]=$4
+    next
+  }
+  FILENAME == ARGV[3] {
+    if ($0 !~ /^package:.*=/) next
+    path=$0
+    sub(/^package:/, "", path)
+    sub(/=[^=]*$/, "", path)
+    pkg=$0
+    sub(/^.*=/, "", pkg)
+    dir=path
+    sub(/\/[^\/]+\.apk$/, "", dir)
+    id=(path in present && path == dir "/base.apk" ? key files[dir] : "-")
+    reuse=(id != "-" && id == stamp[pkg])
+    print pkg, id, (reuse ? result[pkg] : "-"), (reuse ? packer[pkg] : "-")
+  }
+' "$TMP/stamps" "$TMP/old-cache" "$TMP/packages" > "$TMP/plan" || fail_scan "cannot prepare scan plan"
+
 scan_incomplete=0
+cache_hits=0
 package_total=$(wc -l < "$TMP/packages" | tr -d ' ')
 package_index=0
 echo "MiPush scan: inspecting $package_total package records..."
-while IFS= read -r line; do
+while read -r package _stamp cached _packer; do
   package_index=$((package_index + 1))
-  if [ "$package_index" -eq 1 ] || [ $((package_index % 25)) -eq 0 ]; then
-    echo "MiPush scan: inspected $package_index/$package_total package records..."
+  if [ "$package_index" -eq 1 ] || [ $((package_index % 10)) -eq 0 ]; then
+    echo "MiPush scan: processing $package_index/$package_total ($cache_hits cached)..."
   fi
-  case "$line" in
-    package:*=*) ;;
-    *) continue ;;
-  esac
-
-  record=${line#package:}
-  package=${record##*=}
   case "$package" in
-    ''|android|android.*|com.android.*|com.google.*|com.xiaomi.xmsf|com.tencent.mm|top.trumeet.mipush|\
+    ''|*[!A-Za-z0-9._-]*|android|android.*|com.android.*|com.google.*|com.xiaomi.xmsf|com.tencent.mm|top.trumeet.mipush|\
     com.topjohnwu.magisk|me.weishu.kernelsu|com.rifsxd.ksunext|me.bmax.apatch|org.lsposed.manager|\
     com.sankuai.sailor.afooddelivery)
       continue
@@ -222,6 +296,16 @@ while IFS= read -r line; do
 
   if grep -Fqx -e "$package" "$TMP/receivers" 2>/dev/null; then
     echo "$package registered_receiver" >> "$TMP/found"
+    continue
+  fi
+  case "$cached" in
+    miss) echo "$package" >> "$TMP/misses" || fail_scan "cannot record cached miss" ;;
+    dex_marker|resource_marker|native_marker|dexlist_marker)
+      echo "$package $cached" >> "$TMP/found" || fail_scan "cannot record cached hit" ;;
+    *) cached= ;;
+  esac
+  if [ -n "$cached" ]; then
+    cache_hits=$((cache_hits + 1))
     continue
   fi
   # Check package metadata first, then inspect every split APK. Hardened apps
@@ -287,8 +371,7 @@ while IFS= read -r line; do
       continue
     fi
 
-    # ART dexlist is a deep-scan fast path only; the archive scan below remains
-    # authoritative because hardened/obfuscated packages may not expose names.
+    # The archive scan remains authoritative if the optional dexlist probe fails.
     if [ "$scan_deep" = "true" ] && command -v dexlist >/dev/null 2>&1; then
       if dexlist "$apk" > "$TMP/dexlist" 2> "$TMP/dexlist.err"; then
         contains_marker "$TMP/dexlist"
@@ -331,14 +414,8 @@ while IFS= read -r line; do
     fi
     while IFS= read -r entry; do
       [ -n "$entry" ] || continue
-      # Extract to a file first so a corrupt/truncated ZIP is distinguishable
-      # from a valid binary with no marker.
-      if ! unzip -p "$apk" "$entry" > "$TMP/entry-bytes" 2>/dev/null; then
-        echo "entry_extract_failed=$package:$apk:$entry" >> "$TMP/errors"
-        package_failed=1
-        break
-      fi
-      contains_marker "$TMP/entry-bytes"
+      entry_index=$((entry_index + 1))
+      scan_entry "$apk" "$entry"
       grep_status=$?
       if [ "$grep_status" -eq 0 ]; then
         found=1
@@ -350,7 +427,7 @@ while IFS= read -r line; do
         break
       fi
       if [ "$grep_status" -gt 1 ]; then
-        echo "entry_marker_scan_failed=$package:$apk:$entry" >> "$TMP/errors"
+        echo "entry_scan_failed=$package:$apk:$entry" >> "$TMP/errors"
         package_failed=1
         break
       fi
@@ -366,7 +443,7 @@ while IFS= read -r line; do
   else
     echo "$package" >> "$TMP/misses" || fail_scan "cannot record verified miss"
   fi
-done < "$TMP/packages"
+done < "$TMP/plan"
 
 # Print the lines of file $2 that are (mode "in") or are not (mode "out")
 # listed in file $1. getline keeps this correct when either file is empty.
@@ -452,17 +529,14 @@ hardening_of() {
   esac
 }
 
-# The candidate list is only discovery. Report what the manual rules and
-# package_modes.conf make of each candidate, using the CLI's own parsers.
-ctl() {
-  "$MPSN_BUSYBOX" sh "$SCRIPT_DIR/mipushctl" "$@" < /dev/null 2>/dev/null
-}
-
+# Get live consent and mode information once, even on cache hits.
+"$MPSN_BUSYBOX" sh "$SCRIPT_DIR/mipushctl" apps < /dev/null > "$TMP/apps" 2>/dev/null || : > "$TMP/apps"
 : > "$TMP/decisions" || fail_scan "cannot initialize decision log"
 while IFS= read -r package; do
   [ -n "$package" ] || continue
   reason=$(awk -v package="$package" '$1 == package { print $2; exit }' "$TMP/found")
-  case "$(ctl app-status "$package")" in
+  info=$(awk -v pkg="$package" '$2 == pkg {print $1, $3; exit}' "$TMP/apps")
+  case "${info%% *}" in
     disabled) rule=manual_deny; action=skip ;;
     enabled) rule=manual_allow; action=inject ;;
     custom) rule=custom; action=per_process ;;
@@ -470,22 +544,37 @@ while IFS= read -r package; do
     pending) rule=review; action=skip ;;
     *) rule=unknown; action=unknown ;;
   esac
-  mode=$(ctl mode "$package")
-  mode=$(echo "${mode##*: }" | tr -d '[:space:]')
+  mode=${info#* }
   case "$mode" in
     excluded) action=skip ;;
     inherit|full|properties|build|observe) ;;
     *) [ "$mode" = invalid ] || mode="invalid:${mode:-unreadable}"; action=skip ;;
   esac
+  packer=$(awk -v pkg="$package" '$1 == pkg {print $4; exit}' "$TMP/plan")
+  case "$packer" in
+    none|jiagu|legu|bangcle|ijiami|baidu) ;;
+    *) packer=$(hardening_of "$package") ;;
+  esac
   echo "candidate=$package reason=${reason:-retained} rule=$rule mode=$mode action=$action" \
-    "hardening=$(hardening_of "$package")" >> "$TMP/decisions"
+    "hardening=$packer" >> "$TMP/decisions"
 done < "$TMP/result"
+
+# Keep discovery hints only. Skipped and failed inspections are retried.
+if awk '
+  FILENAME == ARGV[1] { result[$1]="miss"; next }
+  FILENAME == ARGV[2] { result[$1]=$2; next }
+  FILENAME == ARGV[3] { packer[substr($1,11)]=substr($6,11); next }
+  $2 != "-" && ($1 in result) { print $1, $2, result[$1], ($1 in packer ? packer[$1] : "-") }
+' "$TMP/misses" "$TMP/found" "$TMP/decisions" "$TMP/plan" > "$CACHE.tmp.$$"; then
+  mv -f "$CACHE.tmp.$$" "$CACHE" || echo "Could not save scan cache." >&2
+fi
 
 count=$(count_lines "$TMP/result")
 elapsed=$(( $(date +%s) - started ))
 {
   echo "scan_time=$(date '+%Y-%m-%dT%H:%M:%S%z')"
   echo "elapsed_seconds=$elapsed"
+  echo "cache_hits=$cache_hits"
   echo "append_mode=$APPEND"
   echo "matched=$found_count"
   echo "new_detected=$new_count"
@@ -519,7 +608,7 @@ else
   [ "$retained_count" -eq 0 ] || \
     echo "Kept $retained_count earlier candidate(s) that could not be inspected this time."
 fi
-echo "Scan completed in ${elapsed}s. Use the WebUI to approve individual apps or processes."
+echo "Scan completed in ${elapsed}s ($cache_hits cached). Use the WebUI to approve individual apps or processes."
 if [ "$count" -gt 0 ]; then
   awk '{
     delete field

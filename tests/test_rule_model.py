@@ -13,7 +13,7 @@ OBSERVE_PROPERTIES = 1 << 2
 MODE_NAMES = ("inherit", "full", "properties", "build", "observe", "excluded")
 REASON_NAMES = (
     "built_in_deny", "no_matching_allow", "explicit_deny", "mode_excluded",
-    "mode_invalid", "no_capabilities", "manual_allow", "auto_allow",
+    "mode_invalid", "no_capabilities", "manual_allow", "version_review",
 )
 DEFAULT_OPTIONS = {"spoof_properties": True, "spoof_build_fields": True,
                    "observe_properties": False}
@@ -111,10 +111,10 @@ def resolve_policy(package_name, process, uid=10100, manual=(), auto=(), modes=(
     if built_in_denied(package_name, process, uid):
         return False, "built_in_deny", "builtin", 0
     manual_allow, manual_deny = rule_match(manual, package_name, process)
-    auto_allow, auto_deny = rule_match(auto, package_name, process)
+    _, auto_deny = rule_match(auto, package_name, process)
     if manual_deny or auto_deny:
         return False, "explicit_deny", "manual" if manual_deny else "auto", 0
-    if not manual_allow and not auto_allow:
+    if not manual_allow:
         return False, "no_matching_allow", "none", 0
     mode = resolve_mode(modes, package_name, process)
     if mode in {"excluded", "invalid"}:
@@ -122,8 +122,7 @@ def resolve_policy(package_name, process, uid=10100, manual=(), auto=(), modes=(
     flags = flags_for_mode(mode, options)
     if not flags:
         return False, "no_capabilities", "options" if mode == "inherit" else "modes", 0
-    source = "manual" if manual_allow else "auto"
-    return True, source + "_allow", source, flags
+    return True, "manual_allow", "manual", flags
 
 
 def needs_property_hooks(flags):
@@ -285,13 +284,12 @@ class PolicyModelTest(unittest.TestCase):
         manual = ["# user rules", "!" + self.QIDIAN]
         for auto in ([self.QIDIAN], [self.QIDIAN, "com.tencent.mobileqq"], [self.QIDIAN] * 3):
             self.assertFalse(resolve_policy(self.QIDIAN, self.QIDIAN, manual=manual, auto=auto)[0])
-        self.assertTrue(resolve_policy("com.tencent.mobileqq", "com.tencent.mobileqq",
-                                       manual=manual, auto=[self.QIDIAN, "com.tencent.mobileqq"])[0])
+        self.assertFalse(resolve_policy("com.tencent.mobileqq", "com.tencent.mobileqq",
+                                        manual=manual, auto=["com.tencent.mobileqq"])[0])
 
     def test_deny_does_not_reach_neighbor_package(self):
         neighbor = self.QIDIAN + "Lite"
-        self.assertEqual(resolve_policy(neighbor, neighbor, manual=["!" + self.QIDIAN], auto=[neighbor]),
-                         (True, "auto_allow", "auto", SPOOF_PROPERTIES | SPOOF_BUILD_FIELDS))
+        self.assertTrue(resolve_policy(neighbor, neighbor, manual=["!" + self.QIDIAN, neighbor])[0])
 
     def test_builtin_deny_cannot_be_bypassed_by_allow_or_mode(self):
         keeta = "com.sankuai.sailor.afooddelivery"
@@ -299,7 +297,7 @@ class PolicyModelTest(unittest.TestCase):
         for package, process in [(keeta, keeta), (keeta, "custom"), ("", keeta + ":dppushservice")]:
             self.assertEqual(resolve_policy(package, process, manual=[keeta], auto=[keeta],
                                             modes=[process + "=full"])[1], "built_in_deny")
-        self.assertTrue(resolve_policy(keeta + "beta", keeta + "beta", auto=[keeta + "beta"])[0])
+        self.assertTrue(resolve_policy(keeta + "beta", keeta + "beta", manual=[keeta + "beta"])[0])
         self.assertEqual(resolve_policy("com.xiaomi.xmsf", "com.xiaomi.xmsf", manual=["com.xiaomi.xmsf"],
                                         modes=["com.xiaomi.xmsf=full"]),
                          (False, "built_in_deny", "builtin", 0))
@@ -310,7 +308,7 @@ class PolicyModelTest(unittest.TestCase):
         app = "com.example.app"
         self.assertEqual(resolve_policy(app, app, manual=[app], auto=[app])[1:3],
                          ("manual_allow", "manual"))
-        self.assertEqual(resolve_policy(app, app + ":push", auto=[app])[1:3], ("auto_allow", "auto"))
+        self.assertFalse(resolve_policy(app, app + ":push", auto=[app], modes=[app+"=full"])[0])
         self.assertEqual(resolve_policy(app, app)[1:3], ("no_matching_allow", "none"))
 
     def test_mode_entry_never_selects_a_package(self):
@@ -319,7 +317,7 @@ class PolicyModelTest(unittest.TestCase):
 
     def test_excluded_mode_covers_package_and_subprocesses(self):
         for process in (self.QIDIAN, self.QIDIAN + ":pushcore"):
-            self.assertEqual(resolve_policy(self.QIDIAN, process, auto=[self.QIDIAN],
+            self.assertEqual(resolve_policy(self.QIDIAN, process, manual=[self.QIDIAN],
                                             modes=[self.QIDIAN + "=excluded"]),
                              (False, "mode_excluded", "modes", 0))
 
@@ -335,12 +333,12 @@ class PolicyModelTest(unittest.TestCase):
 
     def test_unknown_mode_excludes_instead_of_inheriting(self):
         app = "com.example.app"
-        self.assertEqual(resolve_policy(app, app, auto=[app], modes=[app + "=exclude"])[1], "mode_invalid")
+        self.assertEqual(resolve_policy(app, app, manual=[app], modes=[app + "=exclude"])[1], "mode_invalid")
         self.assertEqual(resolve_mode([" com.example.app = Excluded # hand edited"], app, app), "excluded")
 
     def test_modes_select_independent_capabilities(self):
         app = "com.example.app"
-        flags = {mode: resolve_policy(app, app, auto=[app], modes=[f"{app}={mode}"])[3]
+        flags = {mode: resolve_policy(app, app, manual=[app], modes=[f"{app}={mode}"])[3]
                  for mode in ("full", "properties", "build", "observe")}
         self.assertEqual(flags, {"full": SPOOF_PROPERTIES | SPOOF_BUILD_FIELDS,
                                  "properties": SPOOF_PROPERTIES,
@@ -353,12 +351,12 @@ class PolicyModelTest(unittest.TestCase):
     def test_inherit_follows_options_and_reports_empty_capabilities(self):
         app = "com.example.app"
         options = dict(DEFAULT_OPTIONS, spoof_properties=False)
-        self.assertEqual(resolve_policy(app, app, auto=[app], options=options)[3], SPOOF_BUILD_FIELDS)
+        self.assertEqual(resolve_policy(app, app, manual=[app], options=options)[3], SPOOF_BUILD_FIELDS)
         # An explicit package mode is not narrowed by the global switches.
-        self.assertEqual(resolve_policy(app, app, auto=[app], modes=[app + "=full"], options=options)[3],
+        self.assertEqual(resolve_policy(app, app, manual=[app], modes=[app + "=full"], options=options)[3],
                          SPOOF_PROPERTIES | SPOOF_BUILD_FIELDS)
         nothing = {key: False for key in DEFAULT_OPTIONS}
-        self.assertEqual(resolve_policy(app, app, auto=[app], options=nothing),
+        self.assertEqual(resolve_policy(app, app, manual=[app], options=nothing),
                          (False, "no_capabilities", "options", 0))
 
     def test_model_tables_match_native_and_cli(self):

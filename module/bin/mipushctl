@@ -309,10 +309,7 @@ rule_state() {
   elif grep -Fqx -e "$rule" "$MANUAL" 2>/dev/null || \
     { [ "$base" != "$rule" ] && grep -Fqx -e "$base" "$MANUAL" 2>/dev/null; }; then
     echo enabled
-  elif grep -Fqx -e "$rule" "$AUTO" 2>/dev/null || \
-    { [ "$base" != "$rule" ] && grep -Fqx -e "$base" "$AUTO" 2>/dev/null; }; then
-    echo auto
-  elif grep -Fqx -e "#review $base" "$AUTO" 2>/dev/null; then
+  elif grep -Fqx -e "$base" -e "#review $base" "$AUTO" 2>/dev/null; then
     echo pending
   else
     echo inactive
@@ -332,9 +329,7 @@ app_state() {
     END { exit(found ? 0 : 1) }
   ' "$MANUAL" 2>/dev/null; then
     echo custom
-  elif grep -Fqx -e "$package" "$AUTO" 2>/dev/null; then
-    echo auto-enabled
-  elif grep -Fqx -e "#review $package" "$AUTO" 2>/dev/null; then
+  elif grep -Fqx -e "$package" -e "#review $package" "$AUTO" 2>/dev/null; then
     echo pending
   else
     echo auto-inactive
@@ -363,20 +358,8 @@ print_rules() {
     manual_count=$((manual_count + 1))
   done < "$MANUAL"
   [ "$manual_count" -ne 0 ] || echo "  (none)"
-  echo "Automatic scan candidates (manual DISABLED rules win):"
-  auto_count=0
-  while IFS= read -r rule; do
-    case "$rule" in ''|\#*) continue ;; esac
-    packer=$(scan_hardening "$rule")
-    case "$packer" in
-      none) echo "  AUTO      $rule" ;;
-      *) echo "  AUTO      $rule [hardening: $packer]" ;;
-    esac
-    auto_count=$((auto_count + 1))
-  done < "$AUTO"
-  [ "$auto_count" -ne 0 ] || echo "  (none; run mipushctl scan)"
-  echo "SDK hints requiring manual selection (manual overrides still apply):"
-  sed -n 's/^#review /  REVIEW    /p' "$AUTO"
+  echo "Discovery only (no automatic grants):"
+  sed -e 's/^#review //' -e '/^[A-Za-z0-9._-]*$/!d' -e 's/^/  CANDIDATE /' "$AUTO"
   echo "Capability modes (package_modes.conf; unlisted apps inherit options.conf):"
   mode_count=0
   tab=$(printf '\t')

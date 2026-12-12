@@ -115,7 +115,7 @@ class ScannerBehaviorTest(unittest.TestCase):
         self.ctl("mode", keeta, "full", expected=2)
         self.ctl("app", keeta, "enable", expected=2)
 
-    def test_registered_receiver_selects_only_its_owner(self):
+    def test_registered_receiver_only_creates_candidates(self):
         self.receivers.write_text("com.direct/.Receiver\n")
         self.add_package("com.direct", readable=False)
         receiver = ('Receiver Resolver Table:\n  abcd com.owner/.Push filter ab12\n'
@@ -124,9 +124,13 @@ class ScannerBehaviorTest(unittest.TestCase):
         self.add_package("com.other", dump=receiver)
         self.add_package("com.service", dump=receiver.replace("Receiver", "Service")
                          .replace("com.owner", "com.service"))
-        self.assertEqual(self.scan(), ["com.direct", "com.owner"])
-        self.assertEqual(sorted(self.pending), ["com.other", "com.service"])
-        self.assertEqual(self.ctl("app-status", "com.owner"), "auto-enabled")
+        self.assertEqual(self.scan(), [])
+        self.assertEqual(self.pending, ["com.direct", "com.other", "com.owner", "com.service"])
+        self.assertIn("candidate=com.owner reason=registered_receiver", self.log)
+        self.assertIn("candidate=com.other reason=metadata_marker", self.log)
+        self.assertEqual(self.ctl("app-status", "com.owner"), "pending")
+        (self.state / "packages.auto.txt").write_bytes(b"com.owner\n")
+        self.assertEqual(self.ctl("app-status", "com.owner"), "pending")
 
     def test_sdk_only_downgrades_old_allow_and_requires_explicit_enable(self):
         app = "com.sdk"
@@ -147,8 +151,8 @@ class ScannerBehaviorTest(unittest.TestCase):
         self.assertEqual(self.scan("--append"), [])
         self.assertEqual(self.pending, [app])
         self.receivers.write_text(app + "/.Receiver\n")
-        self.assertEqual(self.scan(), [app])
-        self.assertEqual(self.pending, [])
+        self.assertEqual(self.scan(), [])
+        self.assertEqual(self.pending, [app])
 
     def test_only_qualified_sdk_markers_match(self):
         self.add_package("com.real.dex", {"classes.dex": SDK_DEX})
@@ -180,7 +184,8 @@ class ScannerBehaviorTest(unittest.TestCase):
         self.add_package("com.real", {"classes.dex": SDK_DEX})
         self.receivers.write_text("com.real/.Receiver\n")
         result = self.scan(previous=["com.broken", "com.stale", "com.gone"])
-        self.assertEqual(result, ["com.broken", "com.real"])
+        self.assertEqual(result, [])
+        self.assertEqual(self.pending, ["com.broken", "com.real"])
         self.assertIn("status=ok_with_skips\n", self.log)
         self.assertIn("retained=1\n", self.log)
         self.assertIn("new_detected=1\n", self.log)
@@ -189,7 +194,8 @@ class ScannerBehaviorTest(unittest.TestCase):
     def test_oversized_apk_does_not_drop_existing_candidate(self):
         self.add_package("com.big", {"classes.dex": SDK_DEX})
         limited = "scan_system_apps=true\nscan_deep=true\nscan_max_apk_bytes=10\n"
-        self.assertEqual(self.scan(previous=["com.big"], options=limited), ["com.big"])
+        self.assertEqual(self.scan(previous=["com.big"], options=limited), [])
+        self.assertEqual(self.pending, ["com.big"])
         self.assertEqual(self.scan(previous=[], options=limited), [])
 
     def test_append_prunes_verified_misses_and_preserves_unverified_and_manual_rules(self):
@@ -203,7 +209,8 @@ class ScannerBehaviorTest(unittest.TestCase):
         manual.write_bytes(b"com.stale\n!com.fresh\n")
         result = self.scan("--append", previous=["com.stale", "com.known", "com.gone",
                                                  "com.system.kept", "com.broken"])
-        self.assertEqual(result, ["com.broken", "com.fresh", "com.known", "com.system.kept"])
+        self.assertEqual(result, [])
+        self.assertEqual(self.pending, ["com.broken", "com.fresh", "com.known", "com.system.kept"])
         self.assertEqual(manual.read_bytes(), b"com.stale\n!com.fresh\n")
         self.assertIn("pruned_stale=1\n", self.log)
         self.assertIn("stale=com.stale\n", self.log)

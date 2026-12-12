@@ -80,14 +80,14 @@ enum PolicyReason : uint32_t {
     kReasonModeInvalid = 4,
     kReasonNoCapabilities = 5,
     kReasonManualAllow = 6,
-    kReasonAutoAllow = 7,
+    kReasonVersionReview = 7,
 };
 
 static constexpr const char *kReasonNames[] = {
     "built_in_deny", "no_matching_allow", "explicit_deny", "mode_excluded",
-    "mode_invalid", "no_capabilities", "manual_allow", "auto_allow",
+    "mode_invalid", "no_capabilities", "manual_allow", "version_review",
 };
-static_assert(sizeof(kReasonNames) / sizeof(kReasonNames[0]) == kReasonAutoAllow + 1,
+static_assert(sizeof(kReasonNames) / sizeof(kReasonNames[0]) == kReasonVersionReview + 1,
               "reason table changed");
 
 struct Request {
@@ -590,8 +590,7 @@ static const char *mode_name(PackageMode mode) {
     return mode < kModeInvalid ? kModeNames[mode] : "invalid";
 }
 
-// Selection order: built-in deny, explicit deny from either rule file, an allow from either rule
-// file, then the package mode. Nothing here can turn a deny into a target.
+// Legacy scan files may contain bare allows. Only an explicit manual grant selects a target.
 static void resolve_policy(const Request &request, const char *package_name,
                            const Options &options, PolicyDecision *decision) {
     if (built_in_denied(package_name, request.process, request.uid)) {
@@ -609,7 +608,7 @@ static void resolve_policy(const Request &request, const char *package_name,
         decision->source = manual.denied ? "manual" : "auto";
         return;
     }
-    if (!manual.allowed && !automatic.allowed) {
+    if (!manual.allowed) {
         decision->reason = kReasonNoMatchingAllow;
         return;
     }
@@ -627,8 +626,8 @@ static void resolve_policy(const Request &request, const char *package_name,
         return;
     }
     decision->target = true;
-    decision->reason = manual.allowed ? kReasonManualAllow : kReasonAutoAllow;
-    decision->source = manual.allowed ? "manual" : "auto";
+    decision->reason = kReasonManualAllow;
+    decision->source = "manual";
 }
 
 // Runs in the companion, which never receives a snapshot, so it uses the parsed options rather

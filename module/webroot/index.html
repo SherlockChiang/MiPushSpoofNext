@@ -237,9 +237,26 @@ async function load(){
   await addLabels();render();await loadConfig();message(rows.length+" 个应用状态已加载","ok");
 }
 async function scan(){
-  if(busy)return;busy=true;byId("scan").disabled=true;message("正在扫描，较大的 APK 可能需要一点时间…");
-  try{output.textContent=await run(CONTROL+" scan")||"扫描完成。";await load();message("扫描完成，列表共 "+rows.length+" 个应用","ok")}
-  catch(error){message(error.message,"error")}finally{busy=false;byId("scan").disabled=false}
+  if(busy)return;
+  busy=true;
+  byId("scan").disabled=true;
+  const start=Date.now();
+  const seconds=()=>Math.floor((Date.now()-start)/1000);
+  message("正在检查应用和扫描缓存…");
+  const timer=setInterval(()=>message("正在扫描，已用 "+seconds()+" 秒…"),1000);
+  try{
+    output.textContent=await run(CONTROL+" scan")||"扫描完成。";
+    const cached=output.textContent.match(/\((\d+) cached\)/);
+    await load();
+    const summary=cached?"，复用 "+cached[1]+" 个应用的扫描结果":"";
+    message("扫描和刷新用时 "+seconds()+" 秒"+summary,"ok");
+  }catch(error){
+    message(error.message,"error");
+  }finally{
+    clearInterval(timer);
+    busy=false;
+    byId("scan").disabled=false;
+  }
 }
 async function changeState(pkg,state){
   if(state==="scope"){openScope(pkg);return}

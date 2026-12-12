@@ -170,7 +170,8 @@ while IFS= read -r line; do
   package=${record##*=}
   case "$package" in
     ''|android|android.*|com.android.*|com.google.*|com.xiaomi.xmsf|com.tencent.mm|top.trumeet.mipush|\
-    com.topjohnwu.magisk|me.weishu.kernelsu|com.rifsxd.ksunext|me.bmax.apatch|org.lsposed.manager)
+    com.topjohnwu.magisk|me.weishu.kernelsu|com.rifsxd.ksunext|me.bmax.apatch|org.lsposed.manager|\
+    com.sankuai.sailor.afooddelivery)
       continue
       ;;
   esac
@@ -324,7 +325,9 @@ awk '{ print $1 }' "$TMP/found" > "$TMP/found-packages" || fail_scan "cannot rea
 sort -u "$TMP/found-packages" > "$TMP/detected" || fail_scan "cannot sort scan result"
 : > "$TMP/previous" || fail_scan "cannot initialize previous result"
 if [ -f "$OUTPUT" ]; then
-  grep -E '^[A-Za-z0-9._-]+$' "$OUTPUT" > "$TMP/previous" 2>/dev/null || true
+  # Older scanners could auto-select Keeta. Never carry that selection forward.
+  awk '/^[A-Za-z0-9._-]+$/ && $0 != "com.sankuai.sailor.afooddelivery"' "$OUTPUT" \
+    > "$TMP/previous" || fail_scan "cannot read previous candidates"
 fi
 # Carry over previous candidates the scan could not judge:
 #   --append  keeps every previous candidate that is still installed;

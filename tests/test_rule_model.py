@@ -22,7 +22,7 @@ DENIED_EXACT = {
     "android", "system_server", "com.android.vending", "com.google.android.gms",
     "com.xiaomi.xmsf", "com.topjohnwu.magisk", "me.weishu.kernelsu",
     "com.rifsxd.ksunext", "me.bmax.apatch", "org.lsposed.manager",
-    "com.tencent.mm", "top.trumeet.mipush",
+    "com.tencent.mm", "top.trumeet.mipush", "com.sankuai.sailor.afooddelivery",
 }
 DENIED_PREFIXES = ("com.android.", "com.google.android.gms:", "com.xiaomi.xmsf:")
 
@@ -159,7 +159,7 @@ def built_in_denied(package_name, process, uid):
     if 0 <= app_id < 10000:
         return True
     candidate = package_name or process
-    return (candidate in DENIED_EXACT or
+    return (any(matches(name, package_name, process) for name in DENIED_EXACT) or
             any(candidate.startswith(prefix) or process.startswith(prefix)
                 for prefix in DENIED_PREFIXES))
 
@@ -294,6 +294,12 @@ class PolicyModelTest(unittest.TestCase):
                          (True, "auto_allow", "auto", SPOOF_PROPERTIES | SPOOF_BUILD_FIELDS))
 
     def test_builtin_deny_cannot_be_bypassed_by_allow_or_mode(self):
+        keeta = "com.sankuai.sailor.afooddelivery"
+        self.assertIn(keeta, native_string_table("kExact"))
+        for package, process in [(keeta, keeta), (keeta, "custom"), ("", keeta + ":dppushservice")]:
+            self.assertEqual(resolve_policy(package, process, manual=[keeta], auto=[keeta],
+                                            modes=[process + "=full"])[1], "built_in_deny")
+        self.assertTrue(resolve_policy(keeta + "beta", keeta + "beta", auto=[keeta + "beta"])[0])
         self.assertEqual(resolve_policy("com.xiaomi.xmsf", "com.xiaomi.xmsf", manual=["com.xiaomi.xmsf"],
                                         modes=["com.xiaomi.xmsf=full"]),
                          (False, "built_in_deny", "builtin", 0))

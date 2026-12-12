@@ -124,7 +124,7 @@ profile；该操作保留手动规则和自动扫描候选。
 匹配一个进程。以 `!` 开头的 deny 规则优先于手工和自动 allow。
 
 系统核心 UID、`system_server`、Android 核心包、GMS/Vending、XMSF、历史上游标记为不兼容的
-微信/旧 MiPush Manager，以及常见 root/模块管理器
+微信/旧 MiPush Manager、Keeta（`com.sankuai.sailor.afooddelivery`）以及常见 root/模块管理器
 有不可关闭的保护性 deny；Zygisk 虽会调用 server specialization 回调，但模块不会在
 `system_server` 安装 hook 或保留自身 so。
 

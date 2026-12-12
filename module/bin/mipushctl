@@ -133,7 +133,8 @@ protected_package() {
   case "$1" in
     android|system_server|com.android.*|com.google.android.gms|\
     com.xiaomi.xmsf|com.topjohnwu.magisk|me.weishu.kernelsu|com.rifsxd.ksunext|\
-    me.bmax.apatch|org.lsposed.manager|com.tencent.mm|top.trumeet.mipush) return 0 ;;
+    me.bmax.apatch|org.lsposed.manager|com.tencent.mm|top.trumeet.mipush|\
+    com.sankuai.sailor.afooddelivery) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -300,7 +301,9 @@ set_app_state() {
 rule_state() {
   rule=$1
   base=${rule%%:*}
-  if grep -Fqx -e "!$rule" "$MANUAL" 2>/dev/null || \
+  if protected_package "$base"; then
+    echo protected
+  elif grep -Fqx -e "!$rule" "$MANUAL" 2>/dev/null || \
     { [ "$base" != "$rule" ] && grep -Fqx -e "!$base" "$MANUAL" 2>/dev/null; }; then
     echo disabled
   elif grep -Fqx -e "$rule" "$MANUAL" 2>/dev/null || \
@@ -532,6 +535,10 @@ case "${1:-}" in
   enable|add|disable|deny|auto|remove)
     rule=${2:-}
     valid_rule "$rule" || { echo "Invalid package/process rule: $rule" >&2; exit 2; }
+    protected_package "${rule%%:*}" && {
+      echo "${rule%%:*} is protected and cannot be managed." >&2
+      exit 2
+    }
     case "$1" in
       enable|add) state=enabled ;;
       disable|deny) state=disabled ;;

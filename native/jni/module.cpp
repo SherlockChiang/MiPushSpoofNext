@@ -470,10 +470,10 @@ static bool built_in_denied(const char *package_name, const char *process, int32
         "android", "system_server", "com.android.vending", "com.google.android.gms",
         "com.xiaomi.xmsf", "com.topjohnwu.magisk", "me.weishu.kernelsu",
         "com.rifsxd.ksunext", "me.bmax.apatch", "org.lsposed.manager",
-        "com.tencent.mm", "top.trumeet.mipush"
+        "com.tencent.mm", "top.trumeet.mipush", "com.sankuai.sailor.afooddelivery"
     };
     for (const char *denied : kExact) {
-        if (strcmp(candidate, denied) == 0) return true;
+        if (matches_rule(denied, package_name, process)) return true;
     }
     static constexpr const char *kPrefixes[] = {
         "com.android.", "com.google.android.gms:", "com.xiaomi.xmsf:"

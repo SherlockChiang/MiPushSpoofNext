@@ -82,6 +82,12 @@ class ScannerBehaviorTest(unittest.TestCase):
         self.log = (self.state / "logs" / "scan.log").read_text(encoding="utf-8")
         return output.read_text(encoding="utf-8").split()
 
+    def test_keeta_is_never_added_or_retained(self):
+        keeta = "com.sankuai.sailor.afooddelivery"
+        self.add_package(keeta, {"classes.dex": SDK_DEX})
+        self.assertEqual(self.scan("--append", previous=[keeta]), [])
+        self.assertEqual(self.scan("--full"), [])
+
     def test_only_qualified_sdk_markers_match(self):
         self.add_package("com.real.dex", {"classes.dex": SDK_DEX})
         self.add_package("com.real.multidex", {"classes.dex": PLAIN_DEX, "classes2.dex": SDK_DEX})

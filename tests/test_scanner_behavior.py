@@ -14,7 +14,13 @@ SH = shutil.which("sh")
 UNZIP = shutil.which("unzip")
 
 STUBS = {
-    "cmd": 'case "$*" in *-f*) cat "$FIX/packages-f" ;; *) cat "$FIX/installed" ;; esac\n',
+    "cmd": '''case "$2" in
+        query-receivers) cat "$FIX/receivers" ;;
+        list) case "$*" in *-f*) cat "$FIX/packages-f" ;; *) cat "$FIX/installed" ;; esac ;;
+        *) exit 1 ;;
+    esac
+    ''',
+    "busybox": 'exec "$@"\n',
     "pm": '[ "$1" = path ] && [ -f "$FIX/path/$2" ] && cat "$FIX/path/$2"\n',
     "dumpsys": '[ ! -f "$FIX/dump/$2" ] || cat "$FIX/dump/$2"\n',
     "chown": "exit 0\n",
@@ -44,6 +50,12 @@ class ScannerBehaviorTest(unittest.TestCase):
         source = source.replace("/data/local/tmp/", (self.box / "tmp").as_posix() + "/")
         self.script = self.box / "scan_packages.sh"
         self.script.write_bytes(source.encode())
+        cli = (ROOT / "module/bin/mipushctl").read_text(encoding="utf-8")
+        self.cli = self.box / "mipushctl"
+        self.cli.write_bytes(cli.replace("/data/adb/mipush-spoof-next", self.state.as_posix()).encode())
+        shutil.copytree(ROOT / "module/defaults", self.box / "defaults")
+        self.receivers = self.fix / "receivers"
+        self.receivers.touch()
         self.packages = []
         self.installed = []
 
@@ -72,21 +84,71 @@ class ScannerBehaviorTest(unittest.TestCase):
         env = dict(os.environ)
         env.update({
             "MPSN_ASH_STANDALONE": "1",
-            "MPSN_BUSYBOX": "false",
+            "MPSN_BUSYBOX": "busybox",
             "FIX": self.fix.as_posix(),
             "PATH": str(self.box / "bin") + os.pathsep + env["PATH"],
         })
+        self.env = env
         result = subprocess.run([SH, self.script.as_posix(), *arguments], env=env,
                                 capture_output=True, text=True, timeout=120)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.log = (self.state / "logs" / "scan.log").read_text(encoding="utf-8")
-        return output.read_text(encoding="utf-8").split()
+        lines = output.read_text(encoding="utf-8").splitlines()
+        self.pending = [line.split()[1] for line in lines if line.startswith("#review ")]
+        return [line for line in lines if not line.startswith("#")]
+
+    def ctl(self, *args, expected=0):
+        result = subprocess.run([SH, self.cli.as_posix(), *args], env=self.env,
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, expected, result.stderr)
+        return result.stdout.strip()
 
     def test_keeta_is_never_added_or_retained(self):
         keeta = "com.sankuai.sailor.afooddelivery"
         self.add_package(keeta, {"classes.dex": SDK_DEX})
+        self.receivers.write_text(keeta + "/.Receiver\n")
         self.assertEqual(self.scan("--append", previous=[keeta]), [])
         self.assertEqual(self.scan("--full"), [])
+        self.assertEqual(self.pending, [])
+        self.assertEqual(self.ctl("app-status", keeta), "protected")
+        self.ctl("enable", keeta + ":push", expected=2)
+        self.ctl("mode", keeta, "full", expected=2)
+        self.ctl("app", keeta, "enable", expected=2)
+
+    def test_registered_receiver_selects_only_its_owner(self):
+        self.receivers.write_text("com.direct/.Receiver\n")
+        self.add_package("com.direct", readable=False)
+        receiver = ('Receiver Resolver Table:\n  abcd com.owner/.Push filter ab12\n'
+                    '    Action: "com.xiaomi.mipush.RECEIVE_MESSAGE"\n')
+        self.add_package("com.owner", dump=receiver)
+        self.add_package("com.other", dump=receiver)
+        self.add_package("com.service", dump=receiver.replace("Receiver", "Service")
+                         .replace("com.owner", "com.service"))
+        self.assertEqual(self.scan(), ["com.direct", "com.owner"])
+        self.assertEqual(sorted(self.pending), ["com.other", "com.service"])
+        self.assertEqual(self.ctl("app-status", "com.owner"), "auto-enabled")
+
+    def test_sdk_only_downgrades_old_allow_and_requires_explicit_enable(self):
+        app = "com.sdk"
+        self.add_package(app, {"classes.dex": SDK_DEX})
+        self.assertEqual(self.scan("--append", previous=[app]), [])
+        self.assertEqual(self.pending, [app])
+        self.assertIn("rule=review mode=inherit action=skip", self.log)
+        self.assertIn("pending\tcom.sdk\t", self.ctl("apps"))
+        self.assertEqual(self.ctl("state", app), "pending")
+        self.ctl("mode", app, "full")
+        self.assertEqual(self.ctl("app-status", app), "pending")
+        self.ctl("app", app, "enable")
+        self.assertEqual(self.scan("--append"), [])
+        self.assertEqual(self.ctl("app-status", app), "enabled")
+        self.ctl("app", app, "auto")
+        self.assertEqual(self.ctl("app-status", app), "pending")
+        (self.fix / "path" / app).unlink()
+        self.assertEqual(self.scan("--append"), [])
+        self.assertEqual(self.pending, [app])
+        self.receivers.write_text(app + "/.Receiver\n")
+        self.assertEqual(self.scan(), [app])
+        self.assertEqual(self.pending, [])
 
     def test_only_qualified_sdk_markers_match(self):
         self.add_package("com.real.dex", {"classes.dex": SDK_DEX})
@@ -95,23 +157,28 @@ class ScannerBehaviorTest(unittest.TestCase):
         self.add_package("com.aggregator", {"classes.dex": LOOSE_DEX},
                          dump="  Action: com.vendor.RECEIVE_MESSAGE\n  mipush_enabled\n")
         self.add_package("com.plain", {"classes.dex": PLAIN_DEX})
-        self.assertEqual(self.scan(),
+        self.assertEqual(self.scan(), [])
+        self.assertEqual(sorted(self.pending),
                          ["com.real.dex", "com.real.manifest", "com.real.multidex"])
         self.assertIn("status=ok\n", self.log)
 
     def test_scan_deep_controls_resource_and_native_search(self):
         self.add_package("com.native", {"classes.dex": PLAIN_DEX, "lib/arm64-v8a/libpush.so": SDK_LIB})
         self.add_package("com.resource", {"resources.arsc": b"\x02\x00com.xiaomi.mipush.sdk\x00"})
-        self.assertEqual(self.scan(), ["com.native", "com.resource"])
+        self.assertEqual(self.scan(), [])
+        self.assertEqual(self.pending, ["com.native", "com.resource"])
         shallow = "scan_system_apps=true\nscan_deep=false\nscan_max_apk_bytes=0\n"
         self.assertEqual(self.scan(options=shallow), [])
-        self.assertEqual(self.scan("--full", options=shallow), ["com.native", "com.resource"])
+        self.assertEqual(self.pending, [])
+        self.assertEqual(self.scan("--full", options=shallow), [])
+        self.assertEqual(self.pending, ["com.native", "com.resource"])
 
     def test_rebuild_keeps_candidates_it_could_not_inspect(self):
         self.add_package("com.broken", readable=False)
         self.add_package("com.newbroken", readable=False)
         self.add_package("com.stale", {"classes.dex": PLAIN_DEX})
         self.add_package("com.real", {"classes.dex": SDK_DEX})
+        self.receivers.write_text("com.real/.Receiver\n")
         result = self.scan(previous=["com.broken", "com.stale", "com.gone"])
         self.assertEqual(result, ["com.broken", "com.real"])
         self.assertIn("status=ok_with_skips\n", self.log)
@@ -129,6 +196,7 @@ class ScannerBehaviorTest(unittest.TestCase):
         self.add_package("com.stale", {"classes.dex": PLAIN_DEX})
         self.add_package("com.known", {"classes.dex": SDK_DEX})
         self.add_package("com.fresh", {"classes.dex": SDK_DEX})
+        self.receivers.write_text("com.fresh/.Receiver\ncom.known/.Receiver\n")
         self.add_package("com.system.kept", listed=False)
         self.add_package("com.broken", readable=False)
         manual = self.state / "packages.txt"

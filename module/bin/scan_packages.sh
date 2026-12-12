@@ -139,10 +139,29 @@ if [ "$scan_rc" -ne 0 ]; then
   fail_scan "package enumeration failed"
 fi
 
-# Only fully qualified MiPush SDK identifiers count. Bare words such as "mipush"
-# or RECEIVE_MESSAGE also occur in push aggregators and unrelated apps, and a
-# false positive here becomes an injected process.
+# SDK names are discovery hints. Only a registered receiver selects a new app.
 MARKERS='com[./]xiaomi[./](mipush|push)[./]|MiPushClient|XMPushService|permission\.MIPUSH_RECEIVE'
+for action in RECEIVE_MESSAGE MESSAGE_ARRIVED; do
+  if cmd package query-receivers --components -a "com.xiaomi.mipush.$action" \
+      > "$TMP/query" 2>> "$TMP/package-list.err"; then
+    awk -F/ 'NF == 2 && $1 ~ /^[A-Za-z0-9._]+$/ && $2 ~ /^[A-Za-z0-9._$]+$/ {print $1}' \
+      "$TMP/query" >> "$TMP/receivers" || fail_scan "cannot read receiver list"
+  fi
+done
+
+# Older package managers may not support query-receivers. Match a filter
+# belonging to this package in the receiver table, never a query or service.
+has_receiver() {
+  awk -v pkg="$1" '
+    /^[^[:space:]]/ { receivers = ($0 == "Receiver Resolver Table:"); owned = 0 }
+    receivers && / filter / { owned = (index($2, pkg "/") == 1) }
+    receivers && owned && $1 == "Action:" && $2 ~ /^"com\.xiaomi\.mipush\.(RECEIVE_MESSAGE|MESSAGE_ARRIVED)"$/ {
+      found = 1
+      exit
+    }
+    END { exit !found }
+  ' "$TMP/package-dump"
+}
 
 # Full installed set, independent of scan_system_apps, so append mode can drop
 # candidates whose package has been uninstalled.
@@ -177,6 +196,10 @@ while IFS= read -r line; do
       ;;
   esac
 
+  if grep -Fqx -e "$package" "$TMP/receivers" 2>/dev/null; then
+    echo "$package registered_receiver" >> "$TMP/found"
+    continue
+  fi
   # Check package metadata first, then inspect every split APK. Hardened apps
   # may hide components or use obfuscated class names, so metadata is only a
   # positive fast path; a miss must continue into the archive scan.
@@ -187,11 +210,14 @@ while IFS= read -r line; do
     if ! dumpsys package "$package" > "$TMP/package-dump" 2>/dev/null; then
       echo "package_dump_failed=$package" >> "$TMP/errors"
       package_failed=1
+    elif has_receiver "$package"; then
+      echo "$package registered_receiver" >> "$TMP/found"
+      continue
     else
       grep -q -E "$MARKERS" "$TMP/package-dump"
       component_status=$?
       if [ "$component_status" -eq 0 ]; then
-        echo "$package component_marker" >> "$TMP/found"
+        echo "$package metadata_marker" >> "$TMP/found"
         continue
       fi
       if [ "$component_status" -gt 1 ]; then
@@ -335,10 +361,17 @@ count_lines() {
 awk '{ print $1 }' "$TMP/found" > "$TMP/found-packages" || fail_scan "cannot read scan result"
 sort -u "$TMP/found-packages" > "$TMP/detected" || fail_scan "cannot sort scan result"
 : > "$TMP/previous" || fail_scan "cannot initialize previous result"
+: > "$TMP/old-review" || fail_scan "cannot initialize review list"
 if [ -f "$OUTPUT" ]; then
   # Older scanners could auto-select Keeta. Never carry that selection forward.
-  awk '/^[A-Za-z0-9._-]+$/ && $0 != "com.sankuai.sailor.afooddelivery"' "$OUTPUT" \
-    > "$TMP/previous" || fail_scan "cannot read previous candidates"
+  awk -v review="$TMP/old-review" '
+    {
+      pending = sub(/^#review /, "")
+      if ($0 !~ /^[A-Za-z0-9._-]+$/ || $0 == "com.sankuai.sailor.afooddelivery") next
+      if (pending) print > review
+      print
+    }
+  ' "$OUTPUT" > "$TMP/previous" || fail_scan "cannot read previous candidates"
 fi
 # Carry over previous candidates the scan could not judge:
 #   --append  keeps installed candidates that failed or were outside the scan;
@@ -355,6 +388,11 @@ filter_lines "$TMP/installed" "$TMP/previous" out > "$TMP/uninstalled" || fail_s
 filter_lines "$TMP/misses" "$TMP/previous" in > "$TMP/stale" || fail_scan "cannot count verified misses"
 cat "$TMP/detected" "$TMP/retained" > "$TMP/merged" || fail_scan "cannot merge scan result"
 sort -u "$TMP/merged" > "$TMP/result" || fail_scan "cannot finalize scan result"
+# Publish both states with one rename. Native rule parsing ignores comments.
+filter_lines "$TMP/old-review" "$TMP/retained" in > "$TMP/review" || fail_scan "cannot retain review state"
+awk '$2 != "registered_receiver" {print $1}' "$TMP/found" >> "$TMP/review" || fail_scan "cannot mark pending apps"
+filter_lines "$TMP/review" "$TMP/result" out > "$TMP/allowed" || fail_scan "cannot select automatic rules"
+review_count=$(count_lines "$TMP/review")
 found_count=$(count_lines "$TMP/detected")
 new_count=$(count_lines "$TMP/new")
 retained_count=$(count_lines "$TMP/retained")
@@ -366,7 +404,8 @@ pruned_count=0
 # context on some Android/provider combinations.
 PUBLISH_TMP="$OUTPUT.tmp.$$"
 rm -f "$PUBLISH_TMP" || fail_scan "cannot replace temporary scan result"
-cat "$TMP/result" > "$PUBLISH_TMP" || fail_scan "cannot copy scan result"
+cat "$TMP/allowed" > "$PUBLISH_TMP" || fail_scan "cannot copy automatic rules"
+sed 's/^/#review /' "$TMP/review" >> "$PUBLISH_TMP" || fail_scan "cannot copy review list"
 chmod 0600 "$PUBLISH_TMP" || fail_scan "cannot secure scan result"
 chown 0:0 "$PUBLISH_TMP" || fail_scan "cannot set scan result ownership"
 mv -f "$PUBLISH_TMP" "$OUTPUT" || fail_scan "cannot publish scan result"
@@ -417,6 +456,7 @@ while IFS= read -r package; do
     enabled) rule=manual_allow; action=inject ;;
     custom) rule=custom; action=per_process ;;
     auto-enabled) rule=auto_allow; action=inject ;;
+    pending) rule=review; action=skip ;;
     *) rule=unknown; action=unknown ;;
   esac
   mode=$(ctl mode "$package")
@@ -428,9 +468,9 @@ while IFS= read -r package; do
   esac
   echo "candidate=$package reason=${reason:-retained} rule=$rule mode=$mode action=$action" \
     "hardening=$(hardening_of "$package")" >> "$TMP/decisions"
-done < "$OUTPUT"
+done < "$TMP/result"
 
-count=$(wc -l < "$OUTPUT" | tr -d ' ')
+count=$(count_lines "$TMP/result")
 {
   echo "scan_time=$(date '+%Y-%m-%dT%H:%M:%S%z')"
   echo "append_mode=$APPEND"
@@ -451,7 +491,9 @@ count=$(wc -l < "$OUTPUT" | tr -d ' ')
     sed 's/^/unverified=/' "$TMP/failed"
   fi
   echo "detected=$count"
-  sed 's/^/package=/' "$OUTPUT"
+  echo "pending=$review_count"
+  sed 's/^/package=/' "$TMP/allowed"
+  sed 's/^/review=/' "$TMP/review"
   cat "$TMP/decisions"
 } > "$LOG.tmp.$$"
 if ! chmod 0600 "$LOG.tmp.$$" || ! mv -f "$LOG.tmp.$$" "$LOG"; then
@@ -466,6 +508,7 @@ else
   [ "$retained_count" -eq 0 ] || \
     echo "Kept $retained_count earlier candidate(s) that could not be inspected this time."
 fi
+[ "$review_count" -eq 0 ] || echo "$review_count SDK-only candidate(s) require manual approval in the WebUI."
 if [ "$count" -gt 0 ]; then
   awk '{
     delete field

@@ -45,7 +45,7 @@
 2. 确保 Zygisk provider 已启用，然后重启。
 3. 在 KernelSU/APatch 管理器中打开模块的 WebUI，即可图形化扫描和管理应用；Magisk
    管理器没有通用 WebUI 入口时，点击模块的“操作/Action”按钮作为兼容入口。Action 只执行
-   一次完整扫描，并把新候选追加到自动规则，不读取或拦截音量键。
+   一次按当前配置的追加扫描，无需按音量键。
 
 需要精确管理三态规则时，可执行以下命令：
 
@@ -62,6 +62,11 @@ su -c '/data/adb/modules/mipush-spoof-next/bin/mipushctl app com.example.app dis
 
 `--apply` 会在规则原子保存后强停应用；省略时可稍后自行重启。若应用处于 Magisk 强制
 DenyList/卸载列表，需先将其移出，否则 Zygisk 模块不会进入该进程。
+
+扫描器通过 PackageManager 查询 `com.xiaomi.mipush.RECEIVE_MESSAGE` 和
+`com.xiaomi.mipush.MESSAGE_ARRIVED` 广播接收器。只有注册了这类接收器的应用会被新增为自动启用。
+仅发现 SDK 标记时，应用在 WebUI 中显示“待确认”，需要手动点“启用”。切回“自动”后恢复待确认状态。
+升级后执行一次扫描可重新判断旧的自动名单。手动设置优先。
 
 扫描器默认检查系统与第三方包（受保护核心包除外）的 PackageManager 标记、所有 split APK 的
 manifest/resources、dex、native library 字符串，并运行 ART `dexlist`（可用时）。只有完整限定的
@@ -85,7 +90,7 @@ su -c '/data/adb/modules/mipush-spoof-next/bin/mipushctl auto com.example.app:ca
 ```
 
 整包 `app` 命令会清理该包已有的包级和子进程手工规则，再写入唯一的新状态，避免 allow 与
-deny 同时残留。`auto` 表示删除手工覆盖；如果扫描仍命中该包，它仍会自动启用。
+deny 同时残留。`auto` 删除手工覆盖，恢复扫描器的选择。
 
 WebUI 页面会显示自动命中、始终启用、始终禁用、自定义进程规则和受保护状态；支持包名
 筛选、手动添加漏扫包，以及“修改后立即停止应用”。每个应用下方还有“伪装模式”按钮，
@@ -109,7 +114,7 @@ Release 附件尚未就绪时误报更新。该格式与 Magisk 官方模块更�
 配置保存在 `/data/adb/mipush-spoof-next`，权限为 `0700/0600`：
 
 - `packages.txt`：手工规则，升级保留。
-- `packages.auto.txt`：扫描器生成；Action 使用追加模式，普通 `scan` 使用重建模式。
+- `packages.auto.txt` 由扫描器生成，普通包名为自动规则，`#review 包名` 为待确认项。
 - `package_modes.conf`：可选的包级能力模式，升级保留。
 - `options.conf`：功能和日志开关。
 - `profile.properties`：当前 profile 快照。

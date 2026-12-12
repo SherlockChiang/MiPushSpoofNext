@@ -96,7 +96,7 @@ usage() {
   echo "  enable <rule>         Set one exact manual allow rule"
   echo "  disable <rule>        Set one exact manual deny rule"
   echo "  auto <rule>           Clear that exact manual rule"
-  echo "  state <rule>          Print enabled, disabled, auto, or inactive"
+  echo "  state <rule>          Print enabled, disabled, auto, pending, protected or inactive"
   echo "  add|deny|remove       Legacy aliases for enable|disable|auto"
   echo "  profile [name]        List profiles or activate one"
   echo "  observe <on|off>      Toggle property-key observation"
@@ -312,6 +312,8 @@ rule_state() {
   elif grep -Fqx -e "$rule" "$AUTO" 2>/dev/null || \
     { [ "$base" != "$rule" ] && grep -Fqx -e "$base" "$AUTO" 2>/dev/null; }; then
     echo auto
+  elif grep -Fqx -e "#review $base" "$AUTO" 2>/dev/null; then
+    echo pending
   else
     echo inactive
   fi
@@ -332,6 +334,8 @@ app_state() {
     echo custom
   elif grep -Fqx -e "$package" "$AUTO" 2>/dev/null; then
     echo auto-enabled
+  elif grep -Fqx -e "#review $package" "$AUTO" 2>/dev/null; then
+    echo pending
   else
     echo auto-inactive
   fi
@@ -371,6 +375,8 @@ print_rules() {
     auto_count=$((auto_count + 1))
   done < "$AUTO"
   [ "$auto_count" -ne 0 ] || echo "  (none; run mipushctl scan)"
+  echo "SDK hints requiring manual selection (manual overrides still apply):"
+  sed -n 's/^#review /  REVIEW    /p' "$AUTO"
   echo "Capability modes (package_modes.conf; unlisted apps inherit options.conf):"
   mode_count=0
   tab=$(printf '\t')
@@ -401,7 +407,7 @@ print_app_rows() {
   packages=$(
     {
       grep -v -E '^[[:space:]]*(#|$)' "$MANUAL" 2>/dev/null
-      grep -v -E '^[[:space:]]*(#|$)' "$AUTO" 2>/dev/null
+      sed -e 's/^#review //' -e '/^[[:space:]]*#/d' "$AUTO"
       mode_entries | cut -f1
     } | sed -e 's/^!//' -e 's/:.*//' | awk '!seen[$0]++'
   )

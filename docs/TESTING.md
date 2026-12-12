@@ -25,7 +25,7 @@
 2. 安装模块、启用 Zygisk、重启。
 3. `mipushctl scan`，人工审核候选。
 4. 分别执行 `mipushctl app <包名> disable`、`enable`、`auto`，确认 `app-status` 输出依次为
-   `disabled`、`enabled`、`auto-enabled`（扫描命中时），且旧包级/子进程冲突规则被清理。
+   `disabled`、`enabled`、`auto-enabled`（已注册接收器）或 `pending`（仅有 SDK 标记），且旧包级/子进程冲突规则被清理。
    再通过 Action 按钮验证只执行扫描、追加新候选，并且不会等待音量键输入。
 5. 在 KernelSU/APatch 管理器打开 WebUI：点击扫描、筛选包名、切换自动/启用/禁用、手动
    添加包名，并验证“立即停止应用”复选框；关闭 WebUI 后重新打开，状态应保持。点按“伪装模式”

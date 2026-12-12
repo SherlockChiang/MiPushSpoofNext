@@ -30,7 +30,7 @@ tr.has-mode td{border-bottom:0;padding-bottom:3px}tr.mode-row td{padding-top:0}.
 <section class="header" aria-labelledby="title"><div class="logo" aria-hidden="true">米</div><div><h1 id="title">MiPush Spoof Next</h1><div class="muted">按应用管理 MiPush 机型伪装</div></div></section>
 <section class="card">
 <h2>应用列表</h2>
-<p class="muted">扫描更新自动候选；手动状态会保留。禁用应用及其子进程不会伪装。</p>
+<p class="muted">已注册小米推送接收器的应用可自动启用。仅检测到 SDK 标记时显示“待确认”，点“启用”后生效。扫描保留手动设置。</p>
 <div class="toolbar"><button id="scan" class="primary" type="button">扫描已安装应用</button><button id="refresh" type="button">刷新状态</button><label class="check"><input id="apply" type="checkbox"> 修改后立即停止应用</label></div>
 <div id="status" role="status" aria-live="polite">正在连接管理器接口…</div>
 <div id="unsupported" class="card unsupported" hidden><strong>当前管理器没有提供 WebUI root 接口</strong><p>请使用模块 Action 按钮，或执行：</p><pre>su -c '/data/adb/modules/mipush-spoof-next/bin/mipushctl scan'
@@ -84,7 +84,7 @@ const MODES=[
 const PACKERS={jiagu:"360 加固",legu:"腾讯乐固",bangcle:"梆梆加固",ijiami:"爱加密",baidu:"百度加固"};
 const GLOBAL_NAMES={full:"完整伪装",properties:"仅系统属性",build:"仅 Build",observe:"仅观察",none:"不注入"};
 let globalMode="",sheetPackage="";
-function label(state){return({"auto-enabled":"自动 · 已启用","auto-inactive":"自动 · 未命中",enabled:"始终启用",disabled:"始终禁用",custom:"自定义进程规则",protected:"受保护"})[state]||state}
+function label(state){return({"auto-enabled":"自动 · 已启用","auto-inactive":"自动 · 未命中",pending:"待确认",enabled:"始终启用",disabled:"始终禁用",custom:"自定义进程规则",protected:"受保护"})[state]||state}
 function knownMode(mode){return MODES.some((item)=>item[0]===mode)}
 // mipushctl inherit-mode prints full, properties, build, observe or none, optionally with "+observe".
 function inheritSummary(){const part=globalMode.split("+"),name=GLOBAL_NAMES[part[0]];return name?name+(part[1]==="observe"?"，含观察":""):""}
@@ -177,7 +177,13 @@ async function scan(){
 }
 async function changeState(pkg,state){
   if(busy)return;busy=true;message("正在设置 "+pkg+"…");
-  try{const apply=byId("apply").checked?" --apply":"";const text=await run(CONTROL+" app "+quote(pkg)+" "+state+apply);output.textContent=text||output.textContent;if(toastFn)toastFn(pkg+"："+label(state==="enabled"?"enabled":state==="disabled"?"disabled":"auto-enabled"));await load()}
+  try{
+    const apply=byId("apply").checked?" --apply":"";
+    output.textContent=await run(CONTROL+" app "+quote(pkg)+" "+state+apply)||output.textContent;
+    await load();
+    const updated=rows.find((row)=>row.package===pkg);
+    if(toastFn)toastFn(pkg+"："+label(updated?updated.state:"auto-inactive"));
+  }
   catch(error){message(error.message,"error")}finally{busy=false}
 }
 async function changeMode(pkg,mode){

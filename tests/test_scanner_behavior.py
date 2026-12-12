@@ -16,7 +16,7 @@ UNZIP = shutil.which("unzip")
 STUBS = {
     "cmd": '''case "$2" in
         query-receivers) cat "$FIX/receivers" ;;
-        list) case "$*" in *-f*) cat "$FIX/packages-f" ;; *) cat "$FIX/installed" ;; esac ;;
+        list) case "$*" in *--show-versioncode*) sed "s/$/ versionCode:123/" "$FIX/packages-f" ;; *-f*) cat "$FIX/packages-f" ;; *) cat "$FIX/installed" ;; esac ;;
         *) exit 1 ;;
     esac
     ''',
@@ -153,6 +153,37 @@ class ScannerBehaviorTest(unittest.TestCase):
         self.receivers.write_text(app + "/.Receiver\n")
         self.assertEqual(self.scan(), [])
         self.assertEqual(self.pending, [app])
+
+    def test_legacy_grants_and_updated_apks_need_confirmation(self):
+        app = "com.example.app"
+        self.add_package(app, {"classes.dex": SDK_DEX})
+        self.scan()
+        manual = self.state / "packages.txt"
+        manual.write_text(f"{app}\n!com.other\n")
+        self.assertEqual(self.ctl("app-status", app), "outdated")
+        self.ctl("app", app, "main")
+        self.assertEqual(self.ctl("state", app), "enabled")
+        self.assertEqual(self.ctl("state", app + ":push"), "pending")
+        self.assertIn(f"={app} #apk 123 ", manual.read_text())
+        self.ctl("verify", app)
+        self.assertIn("main\t123\tverified", self.ctl("apps"))
+        (self.box / "apk" / f"{app}.apk").write_bytes(b"updated")
+        self.assertEqual(self.ctl("app-status", app), "outdated")
+        self.ctl("verify", app, expected=1)
+        self.ctl("app", app, ":push")
+        self.assertEqual(self.ctl("state", app), "pending")
+        self.assertEqual(self.ctl("state", app + ":push"), "enabled")
+        self.assertEqual(self.ctl("state", app + ":push2"), "pending")
+        self.assertNotIn("verified", self.ctl("apps"))
+        self.ctl("app", app, "disable")
+        self.assertEqual(self.ctl("state", app + ":push"), "disabled")
+        self.assertEqual(manual.read_text(), f"!com.other\n!{app}\n")
+
+    def test_failed_authorization_preserves_original_exclusion(self):
+        self.scan()
+        self.ctl("app", "com.missing", "disable")
+        self.ctl("app", "com.missing", "main", expected=1)
+        self.assertEqual(self.ctl("app-status", "com.missing"), "disabled")
 
     def test_only_qualified_sdk_markers_match(self):
         self.add_package("com.real.dex", {"classes.dex": SDK_DEX})

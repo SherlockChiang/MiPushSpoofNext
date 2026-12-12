@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -130,6 +131,7 @@ struct Options {
 struct RuleMatch {
     bool allowed = false;
     bool denied = false;
+    bool needs_review = false;
 };
 
 struct PolicyDecision {
@@ -484,14 +486,30 @@ static bool built_in_denied(const char *package_name, const char *process, int32
     return false;
 }
 
+// The companion must not call PackageManager during specialization. The CLI binds each
+// grant to the installed base APK. A replaced or inaccessible APK requires fresh consent.
+static bool current_install(const char *record) {
+    if (record == nullptr) return false;
+    char version[24], expected[80], path[512];
+    if (sscanf(record, "apk %23[0-9] %79[0-9:] %511s", version, expected, path) != 3 ||
+        path[0] != '/') return false;
+    struct stat64 info{};
+    if (stat64(path, &info) != 0 || !S_ISREG(info.st_mode)) return false;
+    char actual[80];
+    snprintf(actual, sizeof(actual), "%llu:%lld:%lld",
+             static_cast<unsigned long long>(info.st_ino),
+             static_cast<long long>(info.st_mtime), static_cast<long long>(info.st_size));
+    return strcmp(actual, expected) == 0;
+}
+
 static void evaluate_rule_file(const char *path, const char *package_name, const char *process,
                                RuleMatch *match) {
     FILE *file = fopen(path, "r");
     if (file == nullptr) return;
-    char line[512];
+    char line[1024];
     while (fgets(line, sizeof(line), file) != nullptr) {
         char *comment = strchr(line, '#');
-        if (comment != nullptr) *comment = '\0';
+        if (comment != nullptr) *comment++ = '\0';
         char *rule = trim(line);
         if (*rule == '\0') continue;
         bool is_deny = false;
@@ -499,9 +517,20 @@ static void evaluate_rule_file(const char *path, const char *package_name, const
             is_deny = true;
             rule = trim(rule + 1);
         }
-        if (*rule == '\0' || !matches_rule(rule, package_name, process)) continue;
-        if (is_deny) match->denied = true;
-        else match->allowed = true;
+        if (*rule == '\0') continue;
+        const bool main_only = *rule == '=';
+        if (main_only) ++rule;
+        if (main_only ? strcmp(rule, process) != 0 : !matches_rule(rule, package_name, process)) continue;
+        if (is_deny) {
+            match->denied = true;
+            continue;
+        }
+        if (strcmp(path, kManualPackagesPath) != 0) continue;
+        const size_t owner_length = strcspn(rule, ":");
+        if (owner_length == 0 || strlen(package_name) != owner_length ||
+            strncmp(rule, package_name, owner_length) != 0) continue;
+        if (current_install(comment)) match->allowed = true;
+        else match->needs_review = true;
     }
     fclose(file);
 }
@@ -609,7 +638,10 @@ static void resolve_policy(const Request &request, const char *package_name,
         return;
     }
     if (!manual.allowed) {
-        decision->reason = kReasonNoMatchingAllow;
+        if (manual.needs_review) {
+            decision->reason = kReasonVersionReview;
+            decision->source = "manual";
+        }
         return;
     }
 

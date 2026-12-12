@@ -88,7 +88,8 @@ usage() {
   echo "  reset-config          Restore shipped options and the MIUI 14 profile"
   echo "  list                  Show friendly manual and automatic app states"
   echo "  apps                  Print tab-separated app states and modes for WebUI clients"
-  echo "  app <pkg> <state>     Set an app to auto, enable, or disable"
+  echo "  app <pkg> <state>     Select enable (all), main, :suffix, disable or auto (clear)"
+  echo "  verify <pkg>          Record a successful compatibility test for the approved version"
   echo "  app-status <pkg>      Show an app's effective selection state"
   echo "  mode <rule> [mode]    Show or set what a selected app receives:"
   echo "                        inherit, full, properties, build, observe, excluded"
@@ -96,7 +97,7 @@ usage() {
   echo "  enable <rule>         Set one exact manual allow rule"
   echo "  disable <rule>        Set one exact manual deny rule"
   echo "  auto <rule>           Clear that exact manual rule"
-  echo "  state <rule>          Print enabled, disabled, auto, pending, protected or inactive"
+  echo "  state <rule>          Print enabled, disabled, outdated, pending, protected or inactive"
   echo "  add|deny|remove       Legacy aliases for enable|disable|auto"
   echo "  profile [name]        List profiles or activate one"
   echo "  observe <on|off>      Toggle property-key observation"
@@ -105,6 +106,7 @@ usage() {
 
 valid_rule() {
   value=$1
+  [ "${#value}" -lt 192 ] || return 1
   case "$value" in
     ''|-*|.*|*.|*..*|*[!A-Za-z0-9._:-]*) return 1 ;;
   esac
@@ -258,82 +260,153 @@ valid_profile() {
   esac
 }
 
-set_rule_state() {
-  rule=$1
-  state=$2
-  replacement=
-  case "$state" in
-    enabled) replacement=$rule ;;
-    disabled) replacement="!$rule" ;;
-    auto) ;;
-    *) return 1 ;;
-  esac
-  new_temp "$MANUAL" || return 1
-  awk -v allow="$rule" -v deny="!$rule" -v replacement="$replacement" '
-    $0 == allow || $0 == deny { next }
-    { print }
-    END { if (replacement != "") print replacement }
-  ' "$MANUAL" > "$TEMP" && commit_temp "$MANUAL"
+# Bind consent to the installed APK in the same atomic write as the manual rule.
+# The marker is a comment for older versions of the module.
+install_record() {
+  entry=$(cmd package list packages -f --show-versioncode "$1" 2>/dev/null |
+    awk -v pkg="$1" '
+      /^package:/ && $2 ~ /^versionCode:[0-9]+$/ {
+        suffix = "=" pkg
+        if (substr($1, length($1)-length(suffix)+1) != suffix) next
+        print substr($2, 13), substr($1, 9, length($1)-8-length(suffix))
+        exit
+      }')
+  version_code=${entry%% *}
+  apk_path=${entry#* }
+  if [ -z "$entry" ]; then
+    # Android versions without --show-versioncode.
+    apk_path=$(pm path "$1" | sed -n '1s/^package://p')
+    version_code=$(dumpsys package "$1" | awk -F'=' '/^[[:space:]]*versionCode=/ {split($2,v," "); print v[1]; exit}')
+  fi
+  case "$version_code" in ''|*[!0-9]*) return 1 ;; esac
+  case "$apk_path" in /*) ;; *) return 1 ;; esac
+  [ "${#apk_path}" -le 511 ] && [ -f "$apk_path" ] || return 1
+  stamp=$(stat -c '%i:%Y:%s' "$apk_path") || return 1
+  echo "#apk $version_code $stamp $apk_path"
 }
 
-set_app_state() {
-  package=$1
-  state=$2
+# One rule at a time for legacy CLI commands, or replace the package's entire
+# scope when explicitly choosing all, main only, or one named subprocess.
+write_selection() {
+  target=$1
+  selection=$2
+  scope=$3
+  owner=${target%%:*}
   replacement=
-  case "$state" in
-    enabled) replacement=$package ;;
-    disabled) replacement="!$package" ;;
+  case "$selection" in
+    main) target="=$owner" ;;
+    enabled) ;;
+    disabled) replacement="!$target" ;;
     auto) ;;
     *) return 1 ;;
   esac
+  if [ "$selection" = enabled ] || [ "$selection" = main ]; then
+    record=$(install_record "$owner") || die "Cannot verify the installed APK for $owner."
+    replacement="$target $record"
+  fi
   new_temp "$MANUAL" || return 1
-  awk -v package="$package" -v replacement="$replacement" '
+  awk -v target="$target" -v owner="$owner" -v scope="$scope" -v replacement="$replacement" '
     {
-      candidate=$0
-      sub(/^!/, "", candidate)
-      if (candidate == package || index(candidate, package ":") == 1) next
+      key=$0
+      sub(/#.*/, "", key)
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", key)
+      sub(/^![[:space:]]*/, "", key)
+      if (key == target) next
+      sub(/^=/, "", key)
+      if (scope == "package" && (key == owner || index(key, owner ":") == 1)) next
       print
     }
     END { if (replacement != "") print replacement }
   ' "$MANUAL" > "$TEMP" && commit_temp "$MANUAL"
 }
 
-rule_state() {
-  rule=$1
-  base=${rule%%:*}
-  if protected_package "$base"; then
+# Return the effective state, scope and approved version for one package or rule.
+selection_info() {
+  query=$1
+  package=${query%%:*}
+  if protected_package "$package"; then
     echo protected
-  elif grep -Fqx -e "!$rule" "$MANUAL" 2>/dev/null || \
-    { [ "$base" != "$rule" ] && grep -Fqx -e "!$base" "$MANUAL" 2>/dev/null; }; then
-    echo disabled
-  elif grep -Fqx -e "$rule" "$MANUAL" 2>/dev/null || \
-    { [ "$base" != "$rule" ] && grep -Fqx -e "$base" "$MANUAL" 2>/dev/null; }; then
-    echo enabled
-  elif grep -Fqx -e "$base" -e "#review $base" "$AUTO" 2>/dev/null; then
-    echo pending
+    return
+  fi
+  entries=$(awk -v pkg="$package" -v query="$query" -v exact="$2" '
+    {
+      key=$0
+      sub(/#.*/, "", key)
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", key)
+      deny=sub(/^![[:space:]]*/, "", key)
+      main=sub(/^=/, "", key)
+      if (key != pkg && index(key, pkg ":") != 1) next
+      if (exact && key != pkg && key != query) next
+      if (exact && main && query != pkg) next
+      if (deny) {
+        if (key == pkg || exact) print "deny"
+        next
+      }
+      scope=main ? "main" : (key == pkg ? "all" : substr(key, length(pkg)+1))
+      if ($2 == "#apk") print scope, $3, $4, $5, $6
+      else print scope, "-", "-", "-"
+    }
+  ' "$MANUAL") || return 1
+  if [ -z "$entries" ]; then
+    if grep -Fqx -e "$package" -e "#review $package" "$AUTO" 2>/dev/null; then
+      echo pending
+    else
+      echo inactive
+    fi
+    return
+  fi
+  active=0
+  stale=0
+  while read -r scope code stamp apk verification; do
+    if [ "$scope" = deny ]; then echo disabled; return; fi
+    if [ -f "$apk" ] && [ "$(stat -c '%i:%Y:%s' "$apk" 2>/dev/null)" = "$stamp" ]; then
+      active=$((active + 1))
+      current_scope=$scope
+      current_code=$code
+      current_check=$verification
+    else
+      stale=$((stale + 1))
+      old_scope=$scope
+      old_code=$code
+    fi
+  done <<EOF
+$entries
+EOF
+  if [ "$active" -eq 0 ]; then
+    [ "$stale" -eq 1 ] || old_scope=multiple
+    echo "outdated $old_scope $old_code"
+  elif [ "$active" -gt 1 ] || [ "$stale" -gt 0 ]; then
+    echo "custom multiple -"
+  elif [ "$current_scope" = all ] || [ "$2" = 1 ]; then
+    echo "enabled $current_scope $current_code $current_check"
   else
-    echo inactive
+    echo "custom $current_scope $current_code $current_check"
   fi
 }
 
+rule_state() {
+  info=$(selection_info "$1" 1) || die "Cannot read rule state."
+  echo "${info%% *}"
+}
+
 app_state() {
+  info=$(selection_info "$1" 0) || die "Cannot read app state."
+  echo "${info%% *}"
+}
+
+verify_selection() {
   package=$1
-  if protected_package "$package"; then
-    echo protected
-  elif grep -Fqx -e "!$package" "$MANUAL" 2>/dev/null; then
-    echo disabled
-  elif grep -Fqx -e "$package" "$MANUAL" 2>/dev/null; then
-    echo enabled
-  elif awk -v prefix="$package:" '
-    { candidate=$0; sub(/^!/, "", candidate); if (index(candidate, prefix) == 1) found=1 }
-    END { exit(found ? 0 : 1) }
-  ' "$MANUAL" 2>/dev/null; then
-    echo custom
-  elif grep -Fqx -e "$package" -e "#review $package" "$AUTO" 2>/dev/null; then
-    echo pending
-  else
-    echo auto-inactive
-  fi
+  record=$(install_record "$package") || die "Cannot read current version."
+  new_temp "$MANUAL" || return 1
+  awk -v pkg="$package" -v record="$record" '
+    ($1 == pkg || $1 == "=" pkg || index($1, pkg ":") == 1) && ($2 " " $3 " " $4 " " $5 == record) {
+      print $1, record, "verified"
+      found=1
+      next
+    }
+    { print }
+    END { exit !found }
+  ' "$MANUAL" > "$TEMP" && commit_temp "$MANUAL"
 }
 
 apply_app_state() {
@@ -347,17 +420,10 @@ apply_app_state() {
 }
 
 print_rules() {
-  echo "Manual overrides:"
-  manual_count=0
-  while IFS= read -r rule; do
-    case "$rule" in
-      ''|\#*) continue ;;
-      !*) echo "  DISABLED  ${rule#!}" ;;
-      *) echo "  ENABLED   $rule" ;;
-    esac
-    manual_count=$((manual_count + 1))
-  done < "$MANUAL"
-  [ "$manual_count" -ne 0 ] || echo "  (none)"
+  echo "Manual selection status (state, scope, approved version, verification):"
+  for pkg in $(awk '{sub(/#.*/, ""); sub(/^[[:space:]!=]+/, ""); sub(/:.*/, ""); if (NF) print $1}' "$MANUAL" | sort -u); do
+    echo "  $pkg $(selection_info "$pkg" 0)"
+  done
   echo "Discovery only (no automatic grants):"
   sed -e 's/^#review //' -e '/^[A-Za-z0-9._-]*$/!d' -e 's/^/  CANDIDATE /' "$AUTO"
   echo "Capability modes (package_modes.conf; unlisted apps inherit options.conf):"
@@ -385,18 +451,23 @@ EOF
 }
 
 # One row per package for the WebUI:
-# state<TAB>package<TAB>package mode<TAB>hardening<TAB>package:process mode count
+# state, package, mode, hardening, process mode count, scope, versionCode, test result
 print_app_rows() {
   packages=$(
     {
-      grep -v -E '^[[:space:]]*(#|$)' "$MANUAL" 2>/dev/null
+      awk '{sub(/#.*/, ""); sub(/^[[:space:]!=]+/, ""); if (NF) print $1}' "$MANUAL"
       sed -e 's/^#review //' -e '/^[[:space:]]*#/d' "$AUTO"
       mode_entries | cut -f1
     } | sed -e 's/^!//' -e 's/:.*//' | awk '!seen[$0]++'
   )
   for package in $packages; do
-    printf '%s\t%s\t%s\t%s\t%s\n' "$(app_state "$package")" "$package" "$(mode_of "$package")" \
-      "$(scan_hardening "$package")" "$(process_mode_count "$package")"
+    valid_package "$package" || continue
+    info=$(selection_info "$package" 0) || die "Cannot read app selection."
+    read -r selection scope code verification <<EOF
+$info
+EOF
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$selection" "$package" "$(mode_of "$package")" \
+      "$(scan_hardening "$package")" "$(process_mode_count "$package")" "$scope" "$code" "$verification"
   done
 }
 
@@ -456,6 +527,19 @@ active_profile() {
   esac
 }
 
+# Compare the same partition's runtime identity with its on-disk defaults.
+# No attribution to a particular module can be made from these values alone.
+identity_check() {
+  for field in manufacturer brand; do
+    key="ro.product.vendor.$field"
+    original=$(awk -F= -v key="$key" '$1 == key {print $2; exit}' /vendor/build.prop 2>/dev/null)
+    current=$(getprop "$key" 2>/dev/null)
+    if [ -n "$original" ] && [ -n "$current" ] && [ "$original" != "$current" ]; then
+      printf 'vendor_%s=%s → %s\n' "$field" "$original" "$current"
+    fi
+  done
+}
+
 print_config() {
   for key in log_level spoof_properties spoof_build_fields observe_properties \
     scan_system_apps scan_deep scan_max_apk_bytes; do
@@ -464,6 +548,7 @@ print_config() {
     printf '%s=%s\n' "$key" "$value"
   done
   printf 'profile=%s\n' "$(active_profile)"
+  identity_check
 }
 
 ensure_option_defaults() {
@@ -482,7 +567,15 @@ ensure_option_defaults() {
 ensure_state || die "Unable to initialize secure state at $STATE."
 ensure_option_defaults || die "Unable to migrate configuration defaults."
 
-case "${1:-}" in
+# Serialize edits so a concurrent approval cannot undo a restore.
+case "$1" in
+  enable|add|disable|deny|auto|remove|app|verify|mode|reset-config|option|profile|observe)
+    exec 9>"$STATE/.edit.lock" || die "Cannot open edit lock."
+    flock -x 9 || die "Cannot lock configuration."
+    ;;
+esac
+
+case "$1" in
   scan)
     case "${2:-}" in ''|--append|--full) ;; *) echo "scan accepts only --append/--full" >&2; exit 2 ;; esac
     case "${3:-}" in ''|--append|--full) ;; *) echo "scan accepts only --append/--full" >&2; exit 2 ;; esac
@@ -533,7 +626,7 @@ case "${1:-}" in
       disable|deny) state=disabled ;;
       auto|remove) state=auto ;;
     esac
-    set_rule_state "$rule" "$state" || die "Failed to update $MANUAL."
+    write_selection "$rule" "$state" exact || die "Failed to update $MANUAL."
     echo "$rule: $(rule_state "$rule")"
     echo "Restart ${rule%%:*} to apply the change."
     ;;
@@ -541,6 +634,13 @@ case "${1:-}" in
     rule=${2:-}
     valid_rule "$rule" || { echo "Invalid package/process rule: $rule" >&2; exit 2; }
     rule_state "$rule"
+    ;;
+  verify)
+    package=${2:-}
+    valid_package "$package" || die "Invalid package."
+    protected_package "$package" && die "Protected package."
+    verify_selection "$package" || die "No current grant to mark as tested."
+    echo "Compatibility recorded for $package."
     ;;
   app-status)
     package=${2:-}
@@ -555,14 +655,17 @@ case "${1:-}" in
       echo "$package is protected and cannot be enabled or managed." >&2
       exit 2
     }
+    target=$package
     case "$requested" in
+      main) new_state=main ;;
+      :*) target="$package$requested"; valid_rule "$target" || die "Invalid process suffix."; new_state=enabled ;;
       auto) new_state=auto ;;
       enable|enabled) new_state=enabled ;;
       disable|disabled) new_state=disabled ;;
-      *) echo "app expects: <package> <auto|enable|disable> [--apply]" >&2; exit 2 ;;
+      *) echo "app expects: <package> <auto|enable|main|:suffix|disable> [--apply]" >&2; exit 2 ;;
     esac
     case "${4:-}" in ''|--apply) ;; *) echo "Unknown app option: $4" >&2; exit 2 ;; esac
-    set_app_state "$package" "$new_state" || die "Failed to update $MANUAL."
+    write_selection "$target" "$new_state" package || die "Failed to update $MANUAL."
     echo "$package: $(app_state "$package")"
     if [ "${4:-}" = --apply ]; then
       apply_app_state "$package" || exit 1

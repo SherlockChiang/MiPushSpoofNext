@@ -25,6 +25,8 @@ PUBLISH_TMP=
 LOCK_HELD=0
 LOCK_TOKEN=
 umask 077
+export LC_ALL=C
+started=$(date +%s)
 
 cleanup() {
   [ -z "$TMP" ] || rm -rf "$TMP"
@@ -139,8 +141,30 @@ if [ "$scan_rc" -ne 0 ]; then
   fail_scan "package enumeration failed"
 fi
 
-# Both receiver registrations and SDK markers are discovery hints only.
-MARKERS='com[./]xiaomi[./](mipush|push)[./]|MiPushClient|XMPushService|permission\.MIPUSH_RECEIVE'
+# Expand the old [./] alternatives once. BusyBox regex matching can take minutes
+# on a single long binary line. Prefer a binary-safe fixed-string search.
+{
+  for prefix in com.xiaomi com/xiaomi; do
+    for segment in .mipush /mipush .push /push; do
+      printf '%s%s.\n%s%s/\n' "$prefix" "$segment" "$prefix" "$segment"
+    done
+  done
+  printf '%s\n' MiPushClient XMPushService permission.MIPUSH_RECEIVE
+} > "$TMP/markers" || fail_scan "cannot prepare SDK markers"
+binary_grep=
+for tool in /system/bin/grep grep; do
+  if printf 'before\000com/xiaomi/mipush/sdk\000' | "$tool" -aFq -f "$TMP/markers" 2>/dev/null; then
+    binary_grep=$tool
+    break
+  fi
+done
+contains_marker() {
+  if [ -n "$binary_grep" ]; then
+    "$binary_grep" -aFq -f "$TMP/markers" "$1"
+  else
+    tr '\000' '\n' < "$1" | grep -Fq -f "$TMP/markers"
+  fi
+}
 for action in RECEIVE_MESSAGE MESSAGE_ARRIVED; do
   if cmd package query-receivers --components -a "com.xiaomi.mipush.$action" \
       > "$TMP/query" 2>> "$TMP/package-list.err"; then
@@ -214,7 +238,7 @@ while IFS= read -r line; do
       echo "$package registered_receiver" >> "$TMP/found"
       continue
     else
-      grep -q -E "$MARKERS" "$TMP/package-dump"
+      contains_marker "$TMP/package-dump"
       component_status=$?
       if [ "$component_status" -eq 0 ]; then
         echo "$package metadata_marker" >> "$TMP/found"
@@ -267,7 +291,7 @@ while IFS= read -r line; do
     # authoritative because hardened/obfuscated packages may not expose names.
     if [ "$scan_deep" = "true" ] && command -v dexlist >/dev/null 2>&1; then
       if dexlist "$apk" > "$TMP/dexlist" 2> "$TMP/dexlist.err"; then
-        grep -q -E "$MARKERS" "$TMP/dexlist"
+        contains_marker "$TMP/dexlist"
         fast_status=$?
         if [ "$fast_status" -eq 0 ]; then
           found=1
@@ -314,9 +338,7 @@ while IFS= read -r line; do
         package_failed=1
         break
       fi
-      # Dex and ELF string tables are NUL separated; split on NUL so a grep
-      # that stops at the first NUL of a line still sees every string.
-      tr '\000' '\n' < "$TMP/entry-bytes" | grep -q -E "$MARKERS"
+      contains_marker "$TMP/entry-bytes"
       grep_status=$?
       if [ "$grep_status" -eq 0 ]; then
         found=1
@@ -460,8 +482,10 @@ while IFS= read -r package; do
 done < "$TMP/result"
 
 count=$(count_lines "$TMP/result")
+elapsed=$(( $(date +%s) - started ))
 {
   echo "scan_time=$(date '+%Y-%m-%dT%H:%M:%S%z')"
+  echo "elapsed_seconds=$elapsed"
   echo "append_mode=$APPEND"
   echo "matched=$found_count"
   echo "new_detected=$new_count"
@@ -495,7 +519,7 @@ else
   [ "$retained_count" -eq 0 ] || \
     echo "Kept $retained_count earlier candidate(s) that could not be inspected this time."
 fi
-echo "Discovery only. Use the WebUI to approve individual apps or processes."
+echo "Scan completed in ${elapsed}s. Use the WebUI to approve individual apps or processes."
 if [ "$count" -gt 0 ]; then
   awk '{
     delete field

@@ -151,6 +151,7 @@ cmd package list packages > "$TMP/installed-raw" 2>> "$TMP/package-list.err" || 
 sed -n 's/^package://p' "$TMP/installed-raw" > "$TMP/installed" || \
   fail_scan "cannot read installed package list"
 : > "$TMP/failed" || fail_scan "cannot initialize failure list"
+: > "$TMP/misses" || fail_scan "cannot initialize verified misses"
 
 scan_incomplete=0
 package_total=$(wc -l < "$TMP/packages" | tr -d ' ')
@@ -210,7 +211,10 @@ while IFS= read -r line; do
   found=0
   found_reason=
   while IFS= read -r apk_line; do
-    case "$apk_line" in package:*) apk=${apk_line#package:} ;; *) continue ;; esac
+    case "$apk_line" in
+      package:*) apk=${apk_line#package:} ;;
+      *) echo "invalid_apk_path=$package" >> "$TMP/errors"; package_failed=1; continue ;;
+    esac
     [ -f "$apk" ] || { echo "apk_missing=$package:$apk" >> "$TMP/errors"; package_failed=1; continue; }
 
     # Bound the optional scan when explicitly configured. The default is
@@ -270,6 +274,11 @@ while IFS= read -r line; do
       package_failed=1
       continue
     }
+    if ! grep -Fqx AndroidManifest.xml "$TMP/scan-entries"; then
+      echo "missing_manifest=$package:$apk" >> "$TMP/errors"
+      package_failed=1
+      continue
+    fi
     while IFS= read -r entry; do
       [ -n "$entry" ] || continue
       # Extract to a file first so a corrupt/truncated ZIP is distinguishable
@@ -306,6 +315,8 @@ while IFS= read -r line; do
   elif [ "$package_failed" -ne 0 ]; then
     echo "$package" >> "$TMP/failed"
     scan_incomplete=1
+  else
+    echo "$package" >> "$TMP/misses" || fail_scan "cannot record verified miss"
   fi
 done < "$TMP/packages"
 
@@ -330,21 +341,24 @@ if [ -f "$OUTPUT" ]; then
     > "$TMP/previous" || fail_scan "cannot read previous candidates"
 fi
 # Carry over previous candidates the scan could not judge:
-#   --append  keeps every previous candidate that is still installed;
+#   --append  keeps installed candidates that failed or were outside the scan;
 #   rebuild   keeps only those whose inspection failed this time.
 if [ "$APPEND" -eq 1 ]; then
-  filter_lines "$TMP/installed" "$TMP/previous" in > "$TMP/kept" || fail_scan "cannot merge scan result"
+  filter_lines "$TMP/installed" "$TMP/previous" in > "$TMP/present" || fail_scan "cannot merge scan result"
+  filter_lines "$TMP/misses" "$TMP/present" out > "$TMP/kept" || fail_scan "cannot remove verified misses"
 else
   filter_lines "$TMP/failed" "$TMP/previous" in > "$TMP/kept" || fail_scan "cannot merge scan result"
 fi
 filter_lines "$TMP/detected" "$TMP/kept" out > "$TMP/retained" || fail_scan "cannot merge scan result"
 filter_lines "$TMP/previous" "$TMP/detected" out > "$TMP/new" || fail_scan "cannot merge scan result"
 filter_lines "$TMP/installed" "$TMP/previous" out > "$TMP/uninstalled" || fail_scan "cannot merge scan result"
+filter_lines "$TMP/misses" "$TMP/previous" in > "$TMP/stale" || fail_scan "cannot count verified misses"
 cat "$TMP/detected" "$TMP/retained" > "$TMP/merged" || fail_scan "cannot merge scan result"
 sort -u "$TMP/merged" > "$TMP/result" || fail_scan "cannot finalize scan result"
 found_count=$(count_lines "$TMP/detected")
 new_count=$(count_lines "$TMP/new")
 retained_count=$(count_lines "$TMP/retained")
+stale_count=$(count_lines "$TMP/stale")
 pruned_count=0
 [ "$APPEND" -eq 0 ] || pruned_count=$(count_lines "$TMP/uninstalled")
 # Create the replacement inode inside the protected state directory. A
@@ -424,6 +438,8 @@ count=$(wc -l < "$OUTPUT" | tr -d ' ')
   echo "new_detected=$new_count"
   echo "retained=$retained_count"
   echo "pruned_uninstalled=$pruned_count"
+  echo "pruned_stale=$stale_count"
+  sed 's/^/stale=/' "$TMP/stale"
   if [ "$scan_incomplete" -eq 0 ]; then
     echo "status=ok"
   else
@@ -444,7 +460,7 @@ if ! chmod 0600 "$LOG.tmp.$$" || ! mv -f "$LOG.tmp.$$" "$LOG"; then
 fi
 
 if [ "$APPEND" -eq 1 ]; then
-  echo "Append scan: $new_count new, $retained_count kept, $pruned_count uninstalled removed; $count candidate(s):"
+  echo "Append scan: $new_count new, $retained_count retained, $stale_count stale and $pruned_count uninstalled removed; $count candidate(s):"
 else
   echo "Detected $count app(s) containing MiPush SDK markers ($new_count new):"
   [ "$retained_count" -eq 0 ] || \

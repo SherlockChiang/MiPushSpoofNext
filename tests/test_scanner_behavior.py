@@ -125,13 +125,20 @@ class ScannerBehaviorTest(unittest.TestCase):
         self.assertEqual(self.scan(previous=["com.big"], options=limited), ["com.big"])
         self.assertEqual(self.scan(previous=[], options=limited), [])
 
-    def test_append_drops_uninstalled_and_counts_only_new(self):
+    def test_append_prunes_verified_misses_and_preserves_unverified_and_manual_rules(self):
         self.add_package("com.stale", {"classes.dex": PLAIN_DEX})
         self.add_package("com.known", {"classes.dex": SDK_DEX})
         self.add_package("com.fresh", {"classes.dex": SDK_DEX})
         self.add_package("com.system.kept", listed=False)
-        result = self.scan("--append", previous=["com.stale", "com.known", "com.gone", "com.system.kept"])
-        self.assertEqual(result, ["com.fresh", "com.known", "com.stale", "com.system.kept"])
+        self.add_package("com.broken", readable=False)
+        manual = self.state / "packages.txt"
+        manual.write_bytes(b"com.stale\n!com.fresh\n")
+        result = self.scan("--append", previous=["com.stale", "com.known", "com.gone",
+                                                 "com.system.kept", "com.broken"])
+        self.assertEqual(result, ["com.broken", "com.fresh", "com.known", "com.system.kept"])
+        self.assertEqual(manual.read_bytes(), b"com.stale\n!com.fresh\n")
+        self.assertIn("pruned_stale=1\n", self.log)
+        self.assertIn("stale=com.stale\n", self.log)
         self.assertIn("matched=2\n", self.log)
         self.assertIn("new_detected=1\n", self.log)
         self.assertIn("retained=2\n", self.log)
